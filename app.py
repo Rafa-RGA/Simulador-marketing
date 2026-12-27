@@ -1,7 +1,9 @@
+import json
 import random
 import streamlit as st
 import pandas as pd
 import plotly.express as px
+from google import genai
 from supabase import create_client, Client
 
 st.set_page_config(page_title="Simulador de Estrategia de Marketing", page_icon="🚀", layout="wide")
@@ -61,6 +63,40 @@ def guardar_estado_db():
     for eq_id, eq_data in st.session_state.equipos.items():
         filas.append({"id": eq_id, "data": eq_data})
     sb.table("estado_partida").upsert(filas).execute()
+
+
+# ==========================================================
+# CONEXIÓN A GEMINI (evaluación de copys)
+# ==========================================================
+@st.cache_resource
+def get_gemini():
+    return genai.Client(api_key=st.secrets["GEMINI_API_KEY"])
+
+
+def evaluar_copy_gemini(producto: str, target: str, copy_texto: str):
+    prompt = f"""
+    Eres un profesor de marketing evaluando el copy de un anuncio en redes sociales.
+    Producto: {producto}
+    Público objetivo (poder adquisitivo): {target}
+    Copy del alumno: "{copy_texto}"
+
+    Devuelve ÚNICAMENTE un JSON válido con este formato exacto:
+    {{"multiplicador": 1.05, "feedback": "Frase breve y constructiva (máx. 25 palabras)"}}
+    Donde "multiplicador" está entre 0.80 (muy flojo/irrelevante) y 1.20 (excelente y persuasivo).
+    """
+    try:
+        client = get_gemini()
+        resp = client.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=prompt,
+            config={"response_mime_type": "application/json"},
+        )
+        data = json.loads(resp.text)
+        mult = max(0.80, min(1.20, float(data.get("multiplicador", 1.0))))
+        return mult, data.get("feedback", "")
+    except Exception:
+        palabras = len(copy_texto.strip().split())
+        return (1.12 if palabras >= 10 else 0.95), "Evaluación automática de respaldo."
 
 
 # ==========================================================
@@ -311,6 +347,7 @@ def init_state(num_equipos=10, total_rondas=6):
             "analisis_poder": [],
             "atribucion_canales": [],
             "desglose_reputacion": [],
+            "feedback_ia": [],
         }
     st.session_state.historial_global = []
 
@@ -390,6 +427,7 @@ def calcular_ronda():
             "nuevo_p": nuevo_p_msg,
         }
 
+        feedbacks_ronda = []
         for p_name, d in prods_dec.items():
             p_state = eq["productos_data"][p_name]
             prov = PROVEEDORES[d["proveedor"]]
@@ -410,8 +448,8 @@ def calcular_ronda():
             if peso_bab > 0:
                 pesos_canales["Boca a boca (reputación)"] = peso_bab
 
-            palabras_copy = len(d["copy_rrss"].strip().split())
-            bono_ia = 1.12 if palabras_copy >= 10 else (1.02 if palabras_copy >= 4 else 0.90)
+            bono_ia, feedback_ia = evaluar_copy_gemini(p_name, eq["poder_obj"], d["copy_rrss"])
+            feedbacks_ronda.append({"Producto": p_name, "Multiplicador": round(bono_ia, 2), "Feedback": feedback_ia})
 
             coste_unit_base = PRODUCTOS[p_name]["coste_base"]
             coste_unit_fab = coste_unit_base * prov["mult_coste"]
@@ -435,6 +473,8 @@ def calcular_ronda():
             }
             p_state["ultima_decision"] = d
             ofertas_por_producto.setdefault(p_name, []).append(eq)
+
+        eq.setdefault("feedback_ia", []).append({"Ronda": ronda, "items": feedbacks_ronda})
 
     demanda_mp = {k: 0 for k in meta_prod}
     demanda_dist_mp = {k: {dist: 0 for dist in DISTANCIAS} for k in meta_prod}
@@ -1140,6 +1180,13 @@ else:
                     st.warning(f"⚠️ En la Ronda {ronda_sel} tuviste rotura de stock: perdiste **{int(ultimo_h['Rotura'])} ventas**.")
                 if ultimo_h["Stock final"] > 0:
                     st.info(f"📦 Te sobraron **{int(ultimo_h['Stock final'])} unidades** (coste de almacenaje: **{ultimo_h['Almacenaje (€)']} €**).")
+
+                # Feedback de Gemini para la ronda seleccionada
+                fb_lista = [f for f in eq.get("feedback_ia", []) if f["Ronda"] == ronda_sel]
+                if fb_lista:
+                    st.subheader("🤖 Evaluación IA del copy (Gemini)")
+                    for item in fb_lista[0]["items"]:
+                        st.info(f"**{item['Producto']}** (`{item['Multiplicador']:.2f}x`): {item['Feedback']}")
 
                 idx_r = rondas_disp.index(ronda_sel)
                 col_a1, col_a2 = st.columns(2)
