@@ -7,9 +7,9 @@ from supabase import create_client, Client
 st.set_page_config(page_title="Simulador de Estrategia de Marketing", page_icon="🚀", layout="wide")
 
 # ==========================================================
-# CONEXIÓN A SUPABASE
+# CONEXIÓN A SUPABASE (1 fila por equipo + fila "meta")
 # ==========================================================
-PARTIDA_ID = "partida_principal"
+META_ID = "meta"
 
 
 @st.cache_resource
@@ -19,26 +19,48 @@ def get_supabase() -> Client:
 
 def cargar_estado_db():
     sb = get_supabase()
-    res = sb.table("estado_partida").select("data").eq("id", PARTIDA_ID).execute()
-    if res.data:
-        estado = res.data[0]["data"]
-        st.session_state.config = estado["config"]
-        st.session_state.ronda_actual = estado["ronda_actual"]
-        st.session_state.equipos = estado["equipos"]
-        st.session_state.historial_global = estado["historial_global"]
-        return True
-    return False
+    res = sb.table("estado_partida").select("id, data").execute()
+    if not res.data:
+        return False
+
+    filas = {row["id"]: row["data"] for row in res.data}
+    if META_ID not in filas:
+        return False
+
+    meta = filas[META_ID]
+    st.session_state.config = meta["config"]
+    st.session_state.ronda_actual = meta["ronda_actual"]
+    st.session_state.historial_global = meta["historial_global"]
+    st.session_state.equipos = {
+        k: v for k, v in filas.items() if k.startswith("equipo")
+    }
+    st.session_state.equipos = dict(
+        sorted(st.session_state.equipos.items(), key=lambda x: int(x[0].replace("equipo", "")))
+    )
+    return True
+
+
+def guardar_equipo_db(eq_id: str):
+    """Guarda solo la fila de un equipo (evita pisar a los demás)."""
+    sb = get_supabase()
+    sb.table("estado_partida").upsert({
+        "id": eq_id,
+        "data": st.session_state.equipos[eq_id],
+    }).execute()
 
 
 def guardar_estado_db():
+    """Guarda la partida completa (usar solo desde el panel del profesor o al iniciar)."""
     sb = get_supabase()
-    payload = {
+    meta_payload = {
         "config": st.session_state.config,
         "ronda_actual": st.session_state.ronda_actual,
-        "equipos": st.session_state.equipos,
         "historial_global": st.session_state.historial_global,
     }
-    sb.table("estado_partida").upsert({"id": PARTIDA_ID, "data": payload}).execute()
+    filas = [{"id": META_ID, "data": meta_payload}]
+    for eq_id, eq_data in st.session_state.equipos.items():
+        filas.append({"id": eq_id, "data": eq_data})
+    sb.table("estado_partida").upsert(filas).execute()
 
 
 # ==========================================================
@@ -220,7 +242,7 @@ def modal_confirmar_prestamo(eq):
         eq["fondos"] += IMPORTE_PRESTAMO
         eq["cuotas_prestamo_pendientes"] += 2
         eq["ultima_ronda_prestamo"] = st.session_state.ronda_actual
-        guardar_estado_db()
+        guardar_equipo_db(eq["id"])
         st.rerun()
     if c2.button("Cancelar", use_container_width=True):
         st.rerun()
@@ -236,7 +258,7 @@ def modal_confirmar_informe(eq, nombre_informe, precio, ronda_ref):
         eq["fondos"] -= precio
         eq["informes_comprados"].append(nombre_informe)
         eq["historial_informes"].append({"Ronda": ronda_ref, "Informe": nombre_informe, "Coste": precio})
-        guardar_estado_db()
+        guardar_equipo_db(eq["id"])
         st.rerun()
     if c2.button("Cancelar", use_container_width=True):
         st.rerun()
@@ -765,11 +787,13 @@ if rol == "Profesor":
 
     if st.session_state.ronda_actual == 0:
         if st.button("▶️ Iniciar Ronda 1 (cerrar selección ciega)", type="primary"):
+            cargar_estado_db()
             st.session_state.ronda_actual = 1
             guardar_estado_db()
             st.rerun()
     elif not finalizado:
         if st.button(f"⚡ Calcular resultados de la Ronda {st.session_state.ronda_actual}", type="primary"):
+            cargar_estado_db()
             ok, msg = calcular_ronda()
             if ok:
                 guardar_estado_db()
@@ -845,7 +869,7 @@ else:
                     eq["reputacion"] = 55.0 if dossier is not None else 45.0
                     eq["dossier_score"] = 1.05 if dossier is not None else 0.95
                     eq["setup_ok"] = True
-                    guardar_estado_db()
+                    guardar_equipo_db(eq["id"])
                     st.success("¡Configuración guardada! Espera a que el profesor inicie la Ronda 1.")
                     st.rerun()
         st.stop()
@@ -1080,7 +1104,7 @@ else:
                         "productos": decisiones_prods,
                     }
                     eq["enviado_en_ronda"] = st.session_state.ronda_actual
-                    guardar_estado_db()
+                    guardar_equipo_db(eq["id"])
                     st.success("✅ Decisiones enviadas correctamente.")
                     st.rerun()
 
