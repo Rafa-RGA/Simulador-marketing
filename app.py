@@ -1,0 +1,1180 @@
+import random
+import streamlit as st
+import pandas as pd
+import plotly.express as px
+from supabase import create_client, Client
+
+st.set_page_config(page_title="Simulador de Estrategia de Marketing", page_icon="🚀", layout="wide")
+
+# ==========================================================
+# CONEXIÓN A SUPABASE
+# ==========================================================
+PARTIDA_ID = "partida_principal"
+
+
+@st.cache_resource
+def get_supabase() -> Client:
+    return create_client(st.secrets["SUPABASE_URL"], st.secrets["SUPABASE_KEY"])
+
+
+def cargar_estado_db():
+    sb = get_supabase()
+    res = sb.table("estado_partida").select("data").eq("id", PARTIDA_ID).execute()
+    if res.data:
+        estado = res.data[0]["data"]
+        st.session_state.config = estado["config"]
+        st.session_state.ronda_actual = estado["ronda_actual"]
+        st.session_state.equipos = estado["equipos"]
+        st.session_state.historial_global = estado["historial_global"]
+        return True
+    return False
+
+
+def guardar_estado_db():
+    sb = get_supabase()
+    payload = {
+        "config": st.session_state.config,
+        "ronda_actual": st.session_state.ronda_actual,
+        "equipos": st.session_state.equipos,
+        "historial_global": st.session_state.historial_global,
+    }
+    sb.table("estado_partida").upsert({"id": PARTIDA_ID, "data": payload}).execute()
+
+
+# ==========================================================
+# CONFIGURACIÓN DEL MERCADO
+# ==========================================================
+PROFE_PASS = "profe123"
+MERCADO_USUARIOS = 100000
+PRESUPUESTO_INICIAL = 7500.0
+COSTE_INNOVACION_PRODUCTO = 2800.0
+COSTE_FABRICA_PROPIA = 6500.0
+COSTE_REBRANDING = 500.0
+RONDA_MIN_REBRANDING = 3
+MAX_ORGANICOS_POR_RONDA = 3
+
+# Préstamos
+IMPORTE_PRESTAMO = 5000.0
+CUOTA_PRESTAMO = 2750.0  # Devolver en 2 rondas (10% interés total)
+
+# Costes de mejoras (por nivel)
+COSTE_WEB = {1: 900.0, 2: 1400.0, 3: 2000.0}
+COSTE_TIENDA_VIA = {2: 800.0, 3: 1300.0}
+COSTE_PROD_MEJORA = {2: 1000.0, 3: 1600.0}
+
+# Costes de informes exclusivos
+COSTES_INFORMES = {
+    "Informe de competencia": 600.0,
+    "Informe de comportamiento del consumidor": 500.0,
+    "Informe de desglose de reputación": 400.0,
+    "Informe de eficiencia de marketing (CAC/ROI)": 450.0,
+    "Informe de tendencias y previsión": 550.0,
+}
+
+COSTE_STOCK_UNIT_RATIO = 0.08
+
+DISTANCIAS = ["Cerca", "Media distancia", "Lejos"]
+PODERES = ["Bajo", "Medio-bajo", "Medio", "Medio-alto", "Alto"]
+INTENSIDADES = ["Bajo", "Medio", "Alto"]
+MULT_INTENSIDAD = {
+    "Bajo": {"coste": 0.65, "impacto": 0.70, "alcance": 0.65},
+    "Medio": {"coste": 1.00, "impacto": 1.00, "alcance": 1.00},
+    "Alto": {"coste": 1.55, "impacto": 1.45, "alcance": 1.50},
+}
+
+PRODUCTOS = {
+    "Consola retro física": {
+        "coste_base": 45.0, "demanda_base": 140,
+        "desc": "Consola que solo funciona con cartuchos en plena era digital.",
+        "afin_poder": {"Bajo": 0.55, "Medio-bajo": 0.85, "Medio": 1.10, "Medio-alto": 1.22, "Alto": 1.25},
+        "afin_dist": {"Cerca": 0.25, "Media distancia": 0.35, "Lejos": 0.40},
+        "persona": {"edad": "28–42 años", "trabajo": "Desarrollador, diseñador o técnico", "gustos": "Nostalgia, coleccionismo, tecnología retro", "aficiones": "Videojuegos clásicos, series sci-fi, podcasts", "rutinas": "Juega por las noches o fines de semana tras el trabajo; compra online tras ver reviews."},
+    },
+    "Zapatillas de plástico oceánico": {
+        "coste_base": 32.0, "demanda_base": 190,
+        "desc": "Calzado fabricado 100% con residuos recuperados del mar.",
+        "afin_poder": {"Bajo": 0.65, "Medio-bajo": 0.90, "Medio": 1.15, "Medio-alto": 1.22, "Alto": 1.18},
+        "afin_dist": {"Cerca": 0.25, "Media distancia": 0.35, "Lejos": 0.40},
+        "persona": {"edad": "22–38 años", "trabajo": "Marketing, educación, sectores creativos o remoto", "gustos": "Moda minimalista, sostenibilidad, diseño urbano", "aficiones": "Running, senderismo, escapadas de fin de semana", "rutinas": "Camina o va en bici a diario; revisa el origen de las marcas antes de comprar."},
+    },
+    "Bebida energética natural": {
+        "coste_base": 1.8, "demanda_base": 2200,
+        "desc": "Alternativa saludable sin azúcar ni taurina con frutas exóticas.",
+        "afin_poder": {"Bajo": 1.15, "Medio-bajo": 1.22, "Medio": 1.18, "Medio-alto": 1.00, "Alto": 0.85},
+        "afin_dist": {"Cerca": 0.50, "Media distancia": 0.30, "Lejos": 0.20},
+        "persona": {"edad": "18–32 años", "trabajo": "Estudiante universitario, opositor o profesional joven", "gustos": "Vida saludable, sabores exóticos, rendimiento", "aficiones": "Gimnasio, deportes de equipo, festivales", "rutinas": "Consume entre clases o antes de entrenar; compra por impulso en tienda física o packs online."},
+    },
+    "Huertos para micro-pisos": {
+        "coste_base": 24.0, "demanda_base": 210,
+        "desc": "Kits de cultivo doméstico para viviendas de menos de 40 m².",
+        "afin_poder": {"Bajo": 0.80, "Medio-bajo": 1.05, "Medio": 1.20, "Medio-alto": 1.12, "Alto": 0.98},
+        "afin_dist": {"Cerca": 0.45, "Media distancia": 0.35, "Lejos": 0.20},
+        "persona": {"edad": "26–40 años", "trabajo": "Profesional urbano en oficina o teletrabajo", "gustos": "Decoración del hogar, comida real, slow living", "aficiones": "Cocina casera, plantas, tutoriales DIY", "rutinas": "Pasa bastante tiempo en casa; busca productos compactos y fáciles de mantener."},
+    },
+    "Ropa de talla única inteligente": {
+        "coste_base": 28.0, "demanda_base": 195,
+        "desc": "Prendas tecnológicas que se ajustan automáticamente al cuerpo.",
+        "afin_poder": {"Bajo": 0.70, "Medio-bajo": 0.92, "Medio": 1.10, "Medio-alto": 1.22, "Alto": 1.25},
+        "afin_dist": {"Cerca": 0.25, "Media distancia": 0.35, "Lejos": 0.40},
+        "persona": {"edad": "24–45 años", "trabajo": "Consultoría, ventas, viajeros frecuentes", "gustos": "Comodidad, innovación textil, practicidad", "aficiones": "Viajes, yoga, moda funcional", "rutinas": "Prioriza prendas versátiles para no perder tiempo eligiendo talla o devolviendo pedidos."},
+    },
+    "Cámaras analógicas para la Gen Z": {
+        "coste_base": 35.0, "demanda_base": 165,
+        "desc": "Relanzamiento de cámaras de carrete enfocadas al público joven.",
+        "afin_poder": {"Bajo": 1.00, "Medio-bajo": 1.15, "Medio": 1.20, "Medio-alto": 1.05, "Alto": 0.90},
+        "afin_dist": {"Cerca": 0.25, "Media distancia": 0.35, "Lejos": 0.40},
+        "persona": {"edad": "17–26 años", "trabajo": "Estudiante, creador de contenido o primer empleo", "gustos": "Estética vintage, autenticidad, lo físico frente a lo digital", "aficiones": "Fotografía, conciertos, cafés de especialidad, TikTok", "rutinas": "Sale con amigos los fines de semana y comparte fotos reveladas en redes sociales."},
+    },
+    "Botella de agua con autolimpieza UV": {
+        "coste_base": 16.0, "demanda_base": 320,
+        "desc": "Botella térmica con luz UV en el tapón que desinfecta en minutos.",
+        "afin_poder": {"Bajo": 0.72, "Medio-bajo": 0.95, "Medio": 1.15, "Medio-alto": 1.22, "Alto": 1.18},
+        "afin_dist": {"Cerca": 0.30, "Media distancia": 0.35, "Lejos": 0.35},
+        "persona": {"edad": "24–42 años", "trabajo": "Oficina, sanidad, deporte o viajes frecuentes", "gustos": "Higiene, gadgets útiles, diseño limpio", "aficiones": "Trekking, pilates, turismo activo", "rutinas": "Lleva la botella consigo todo el día (oficina, transporte y gimnasio)."},
+    },
+    "Mochila antirrobo con panel solar": {
+        "coste_base": 30.0, "demanda_base": 185,
+        "desc": "Mochila urbana y de viaje que carga el móvil con energía solar.",
+        "afin_poder": {"Bajo": 0.68, "Medio-bajo": 0.90, "Medio": 1.10, "Medio-alto": 1.22, "Alto": 1.25},
+        "afin_dist": {"Cerca": 0.20, "Media distancia": 0.35, "Lejos": 0.45},
+        "persona": {"edad": "22–44 años", "trabajo": "Nómada digital, ingeniero, estudiante o viajero", "gustos": "Seguridad, autonomía energética, organización", "aficiones": "Viajes low-cost, senderismo, tecnología portátil", "rutinas": "Usa transporte público a diario y trabaja o estudia en movimiento."},
+    },
+    "Kit de cerveza artesanal en casa": {
+        "coste_base": 22.0, "demanda_base": 240,
+        "desc": "Todo el equipo e ingredientes para fabricar cerveza sin experiencia.",
+        "afin_poder": {"Bajo": 0.80, "Medio-bajo": 1.05, "Medio": 1.20, "Medio-alto": 1.15, "Alto": 1.02},
+        "afin_dist": {"Cerca": 0.40, "Media distancia": 0.35, "Lejos": 0.25},
+        "persona": {"edad": "25–48 años", "trabajo": "Sectores variados (oficina, industria, comercio)", "gustos": "Gastronomía, experiencias DIY, regalos originales", "aficiones": "Reuniones con amigos, barbacoas, cata de cervezas", "rutinas": "Disfruta de planes caseros en fin de semana y valora las instrucciones claras."},
+    },
+    "Cuaderno reutilizable": {
+        "coste_base": 8.0, "demanda_base": 650,
+        "desc": "Libreta borrable con paño húmedo para usar cientos de veces.",
+        "afin_poder": {"Bajo": 1.12, "Medio-bajo": 1.20, "Medio": 1.15, "Medio-alto": 1.00, "Alto": 0.85},
+        "afin_dist": {"Cerca": 0.40, "Media distancia": 0.35, "Lejos": 0.25},
+        "persona": {"edad": "16–38 años", "trabajo": "Estudiante, docente o profesional de oficina", "gustos": "Productividad, orden, ahorro de papel", "aficiones": "Lectura, planificación (journaling), cursos online", "rutinas": "Toma apuntes a diario y digitaliza sus notas con el móvil."},
+    },
+}
+
+PROVEEDORES = {
+    "Proveedor coste bajo (menor calidad)": {"mult_coste": 0.78, "calidad": 0.80, "inversion": 0.0, "rep_delta": -3.0},
+    "Proveedor coste medio (inicial)": {"mult_coste": 1.00, "calidad": 1.00, "inversion": 0.0, "rep_delta": 0.0},
+    "Proveedor alta calidad (mayor coste)": {"mult_coste": 1.28, "calidad": 1.25, "inversion": 0.0, "rep_delta": 4.0},
+    f"Fábrica propia (inversión {COSTE_FABRICA_PROPIA:,.0f} €)": {"mult_coste": 0.65, "calidad": 1.20, "inversion": COSTE_FABRICA_PROPIA, "rep_delta": 5.0},
+}
+
+TRANSPORTISTAS = {
+    "Coste bajo (tarda 15 días)": {"coste_unit": 1.0, "coste_fijo": 120.0, "bono_dist": {"Cerca": 1.05, "Media distancia": 0.82, "Lejos": 0.62}, "rep_delta": -3.0},
+    "Coste medio (tarda 4-7 días)": {"coste_unit": 2.4, "coste_fijo": 280.0, "bono_dist": {"Cerca": 1.05, "Media distancia": 1.05, "Lejos": 0.98}, "rep_delta": 0.0},
+    "Coste alto (tarda 24-48 horas)": {"coste_unit": 4.2, "coste_fijo": 480.0, "bono_dist": {"Cerca": 1.10, "Media distancia": 1.20, "Lejos": 1.30}, "rep_delta": 3.0},
+}
+
+MEDIOS_DIST = {
+    "Sólo presencial": {"coste_fijo": 200.0, "alcance": 0.95, "bono_dist": {"Cerca": 1.30, "Media distancia": 0.60, "Lejos": 0.15}},
+    "Sólo online": {"coste_fijo": 280.0, "alcance": 1.15, "bono_dist": {"Cerca": 0.85, "Media distancia": 1.15, "Lejos": 1.35}},
+    "Mixto": {"coste_fijo": 520.0, "alcance": 1.35, "bono_dist": {"Cerca": 1.15, "Media distancia": 1.20, "Lejos": 1.25}},
+}
+
+CANALES_MKT = {
+    "Exterior": {
+        "Carteles": {"coste": 350, "impacto": 0.07, "alcance_base": 2500, "dist_opt": "Cerca"},
+        "Mupis": {"coste": 650, "impacto": 0.11, "alcance_base": 5500, "dist_opt": "Cerca"},
+        "Marquesinas": {"coste": 850, "impacto": 0.13, "alcance_base": 7500, "dist_opt": "Media distancia"},
+        "Circuito de autobuses": {"coste": 1200, "impacto": 0.17, "alcance_base": 12000, "dist_opt": "Media distancia"},
+    },
+    "Tradicional": {
+        "Radio": {"coste": 1000, "impacto": 0.15, "alcance_base": 14000, "dist_opt": "Media distancia"},
+        "TV": {"coste": 2800, "impacto": 0.34, "alcance_base": 38000, "dist_opt": "Lejos"},
+    },
+    "Digital de pago": {
+        "Meta Ads": {"coste": 600, "impacto": 0.14, "alcance_base": 9000, "dist_opt": "Media distancia"},
+        "TikTok Ads": {"coste": 700, "impacto": 0.16, "alcance_base": 12000, "dist_opt": "Lejos"},
+        "YouTube Ads": {"coste": 850, "impacto": 0.18, "alcance_base": 13500, "dist_opt": "Lejos"},
+        "SEM (Google Ads)": {"coste": 750, "impacto": 0.15, "alcance_base": 8000, "dist_opt": "Lejos"},
+        "Influencer de pago": {"coste": 1300, "impacto": 0.22, "alcance_base": 18000, "dist_opt": "Lejos"},
+    },
+    "Orgánico (sin coste directo)": {
+        "Instagram orgánico": {"coste": 0, "impacto": 0.05, "alcance_base": 2200, "dist_opt": "Media distancia"},
+        "Facebook orgánico": {"coste": 0, "impacto": 0.04, "alcance_base": 1600, "dist_opt": "Cerca"},
+        "TikTok orgánico": {"coste": 0, "impacto": 0.06, "alcance_base": 3200, "dist_opt": "Lejos"},
+        "YouTube orgánico": {"coste": 0, "impacto": 0.05, "alcance_base": 2500, "dist_opt": "Lejos"},
+        "SEO": {"coste": 0, "impacto": 0.06, "alcance_base": 3000, "dist_opt": "Lejos"},
+        "Email marketing": {"coste": 0, "impacto": 0.04, "alcance_base": 1500, "dist_opt": "Cerca"},
+        "Influencer sin coste": {"coste": 0, "impacto": 0.06, "alcance_base": 2800, "dist_opt": "Media distancia"},
+    },
+    "BTL / Experiencial": {
+        "Street marketing": {"coste": 700, "impacto": 0.13, "alcance_base": 4500, "dist_opt": "Cerca"},
+        "Ambient marketing": {"coste": 950, "impacto": 0.16, "alcance_base": 6200, "dist_opt": "Cerca"},
+    },
+}
+
+# ==========================================================
+# VENTANAS DE CONFIRMACIÓN (MODALES)
+# ==========================================================
+@st.dialog("Confirmar préstamo bancario")
+def modal_confirmar_prestamo(eq):
+    st.write(f"Vas a solicitar un préstamo de **{IMPORTE_PRESTAMO:,.0f} €**.")
+    st.warning(f"Se devolverá automáticamente en **2 rondas**: **{CUOTA_PRESTAMO:,.0f} €** por ronda (interés total del 10%).")
+    st.write(f"Saldo actual: **{eq['fondos']:,.2f} €** → Tras el préstamo: **{eq['fondos'] + IMPORTE_PRESTAMO:,.2f} €**")
+    c1, c2 = st.columns(2)
+    if c1.button("✅ Confirmar préstamo", type="primary", use_container_width=True):
+        eq["fondos"] += IMPORTE_PRESTAMO
+        eq["cuotas_prestamo_pendientes"] += 2
+        eq["ultima_ronda_prestamo"] = st.session_state.ronda_actual
+        guardar_estado_db()
+        st.rerun()
+    if c2.button("Cancelar", use_container_width=True):
+        st.rerun()
+
+
+@st.dialog("Confirmar compra de informe")
+def modal_confirmar_informe(eq, nombre_informe, precio, ronda_ref):
+    st.write(f"¿Quieres comprar **{nombre_informe}** para la Ronda {ronda_ref}?")
+    st.info(f"Coste: **{precio:,.0f} €** (se descontará ahora de tus fondos).")
+    st.write(f"Saldo actual: **{eq['fondos']:,.2f} €** → Tras la compra: **{eq['fondos'] - precio:,.2f} €**")
+    c1, c2 = st.columns(2)
+    if c1.button("✅ Confirmar compra", type="primary", use_container_width=True):
+        eq["fondos"] -= precio
+        eq["informes_comprados"].append(nombre_informe)
+        eq["historial_informes"].append({"Ronda": ronda_ref, "Informe": nombre_informe, "Coste": precio})
+        guardar_estado_db()
+        st.rerun()
+    if c2.button("Cancelar", use_container_width=True):
+        st.rerun()
+
+
+# ==========================================================
+# ESTADO INICIAL DE LA PARTIDA
+# ==========================================================
+def nuevo_estado_producto():
+    return {
+        "stock": 0,
+        "nivel": 1,
+        "fabrica_propia": False,
+        "prevision_demanda": None,
+        "tendencia_mercado": None,
+        "ultima_decision": None,
+    }
+
+
+def init_state(num_equipos=10, total_rondas=6):
+    st.session_state.config = {"num_equipos": num_equipos, "total_rondas": total_rondas}
+    st.session_state.ronda_actual = 0
+    st.session_state.equipos = {}
+    for i in range(1, num_equipos + 1):
+        code = f"equipo{i}"
+        st.session_state.equipos[code] = {
+            "id": code,
+            "nombre_slot": f"Equipo {i}",
+            "password": str(i) * 4,
+            "setup_ok": False,
+            "marca": "",
+            "producto_base": None,
+            "productos_extra": [],
+            "productos_data": {},
+            "poder_obj": "Medio",
+            "dossier_score": 1.0,
+            "archivos": {"dossier": None, "logo": None, "imagen_prod": None},
+            "fondos": PRESUPUESTO_INICIAL,
+            "reputacion": 50.0,
+            "web_nivel": 0,
+            "tienda": {"Atención al cliente": 1, "Tamaño": 1, "Diseño": 1},
+            "cuotas_prestamo_pendientes": 0,
+            "ultima_ronda_prestamo": -99,
+            "informes_comprados": [],
+            "historial_informes": [],
+            "enviado_en_ronda": -1,
+            "decision_actual": None,
+            "historial": [],
+            "analisis_clientes": [],
+            "analisis_poder": [],
+            "atribucion_canales": [],
+            "desglose_reputacion": [],
+        }
+    st.session_state.historial_global = []
+
+
+if "equipos" not in st.session_state:
+    if not cargar_estado_db():
+        init_state(10, 6)
+        guardar_estado_db()
+
+
+def nombre_visible_equipo(eq):
+    return eq["marca"] if eq["marca"] else eq["nombre_slot"]
+
+
+def catalogo_equipo(eq):
+    return [eq["producto_base"]] + eq["productos_extra"]
+
+
+# ==========================================================
+# MOTOR MATEMÁTICO DE CÁLCULO DE RONDA (MULTI-PRODUCTO REAL)
+# ==========================================================
+def calcular_ronda():
+    ronda = st.session_state.ronda_actual
+    activos = [
+        eq for eq in st.session_state.equipos.values()
+        if eq["setup_ok"] and eq["enviado_en_ronda"] == ronda and eq["decision_actual"]
+    ]
+    if not activos:
+        return False, "Ningún equipo ha enviado decisiones para esta ronda todavía."
+
+    ofertas_por_producto = {}
+    meta_eq = {}
+    meta_prod = {}
+
+    for eq in activos:
+        dec = eq["decision_actual"]
+        g = dec["general"]
+        prods_dec = dec["productos"]
+
+        inv_gen = 0.0
+        if g.get("mejorar_web") and eq["web_nivel"] < 3:
+            sig = eq["web_nivel"] + 1
+            inv_gen += COSTE_WEB[sig]
+            eq["web_nivel"] = sig
+
+        for via in ["Atención al cliente", "Tamaño", "Diseño"]:
+            if g.get("mejorar_tienda", {}).get(via) and eq["tienda"][via] < 3:
+                sig = eq["tienda"][via] + 1
+                inv_gen += COSTE_TIENDA_VIA[sig]
+                eq["tienda"][via] = sig
+
+        if g.get("rebranding_aplicado"):
+            inv_gen += COSTE_REBRANDING
+            eq["poder_obj"] = g["nuevo_poder_rebranding"]
+            eq["archivos"]["dossier"] = g.get("nuevo_dossier")
+            eq["dossier_score"] = 1.08
+
+        nuevo_p_msg = None
+        if g.get("nuevo_producto") and g["nuevo_producto"] not in eq["productos_extra"] and g["nuevo_producto"] != eq["producto_base"]:
+            np = g["nuevo_producto"]
+            inv_gen += COSTE_INNOVACION_PRODUCTO
+            eq["productos_extra"].append(np)
+            eq["productos_data"][np] = nuevo_estado_producto()
+            nuevo_p_msg = np
+
+        pago_prestamo = 0.0
+        if eq["cuotas_prestamo_pendientes"] > 0:
+            pago_prestamo = CUOTA_PRESTAMO
+            eq["cuotas_prestamo_pendientes"] -= 1
+
+        peso_bab = 0.28 if eq["reputacion"] >= 80 else (0.14 if eq["reputacion"] >= 60 else (0.05 if eq["reputacion"] >= 45 else 0.0))
+
+        meta_eq[eq["id"]] = {
+            "inv_gen": inv_gen,
+            "pago_prestamo": pago_prestamo,
+            "peso_bab": peso_bab,
+            "nuevo_p": nuevo_p_msg,
+        }
+
+        for p_name, d in prods_dec.items():
+            p_state = eq["productos_data"][p_name]
+            prov = PROVEEDORES[d["proveedor"]]
+            transp = TRANSPORTISTAS[d["transportista"]]
+            med = MEDIOS_DIST[d["medio_dist"]]
+
+            inv_p = 0.0
+            if d["proveedor"].startswith("Fábrica propia") and not p_state["fabrica_propia"]:
+                inv_p += prov["inversion"]
+                p_state["fabrica_propia"] = True
+            if d.get("mejorar_producto") and p_state["nivel"] < 3:
+                sig = p_state["nivel"] + 1
+                inv_p += COSTE_PROD_MEJORA[sig]
+                p_state["nivel"] = sig
+
+            gasto_mkt = sum(ch_info["coste"] for ch_info in d["canales_detalle"].values())
+            pesos_canales = {ch_name: ch_info["impacto"] for ch_name, ch_info in d["canales_detalle"].items()}
+            if peso_bab > 0:
+                pesos_canales["Boca a boca (reputación)"] = peso_bab
+
+            palabras_copy = len(d["copy_rrss"].strip().split())
+            bono_ia = 1.12 if palabras_copy >= 10 else (1.02 if palabras_copy >= 4 else 0.90)
+
+            coste_unit_base = PRODUCTOS[p_name]["coste_base"]
+            coste_unit_fab = coste_unit_base * prov["mult_coste"]
+            uds_prod = d["unidades_producir"]
+            coste_fab_total = uds_prod * coste_unit_fab
+
+            meta_prod[(eq["id"], p_name)] = {
+                "inv_p": inv_p,
+                "coste_fijo_dist": transp["coste_fijo"] + med["coste_fijo"],
+                "gasto_mkt": gasto_mkt,
+                "pesos_canales": pesos_canales,
+                "coste_fab_total": coste_fab_total,
+                "uds_producidas": uds_prod,
+                "stock_disponible": p_state["stock"] + uds_prod,
+                "bono_ia": bono_ia,
+                "rep_delta_prov": prov["rep_delta"],
+                "rep_delta_transp": transp["rep_delta"],
+                "coste_unit_log": transp["coste_unit"],
+                "precio": d["precio"],
+                "decision": d,
+            }
+            p_state["ultima_decision"] = d
+            ofertas_por_producto.setdefault(p_name, []).append(eq)
+
+    demanda_mp = {k: 0 for k in meta_prod}
+    demanda_dist_mp = {k: {dist: 0 for dist in DISTANCIAS} for k in meta_prod}
+    demanda_poder_mp = {k: {pod: 0 for pod in PODERES} for k in meta_prod}
+
+    for prod, competidores in ofertas_por_producto.items():
+        info_prod = PRODUCTOS[prod]
+        coste_base = info_prod["coste_base"]
+        precio_ref = coste_base * 2.5
+        demanda_pool_total = info_prod["demanda_base"] * len(competidores)
+
+        for dist in DISTANCIAS:
+            demanda_anillo = demanda_pool_total * info_prod["afin_dist"][dist]
+            scores = []
+            for eq in competidores:
+                mp = meta_prod[(eq["id"], prod)]
+                d = mp["decision"]
+                prov = PROVEEDORES[d["proveedor"]]
+                transp = TRANSPORTISTAS[d["transportista"]]
+                med = MEDIOS_DIST[d["medio_dist"]]
+                p_state = eq["productos_data"][prod]
+
+                tolerancia_precio = 1.0 + (eq["tienda"]["Diseño"] - 1) * 0.08
+                ratio_precio = max(0.35, mp["precio"] / (precio_ref * tolerancia_precio))
+                factor_precio = 1.0 / (ratio_precio ** 1.30)
+
+                afin_poder = info_prod["afin_poder"][eq["poder_obj"]]
+                bono_logistica = med["bono_dist"][dist] * transp["bono_dist"][dist]
+
+                if dist == "Cerca":
+                    bono_web = 1.0 + eq["web_nivel"] * 0.04
+                elif dist == "Media distancia":
+                    bono_web = 0.78 + eq["web_nivel"] * 0.14
+                else:
+                    bono_web = 0.55 + eq["web_nivel"] * 0.24
+
+                bono_tam = 1.0 + (eq["tienda"]["Tamaño"] - 1) * 0.09
+                bono_prod = 1.0 + (p_state["nivel"] - 1) * 0.14
+
+                impulso_mkt = 1.0 + meta_eq[eq["id"]]["peso_bab"]
+                for ch_name, ch_info in d["canales_detalle"].items():
+                    bonus_fit = 1.30 if ch_info["dist_opt"] == dist else 0.85
+                    impulso_mkt += ch_info["impacto"] * bonus_fit
+
+                factor_rep = 0.7 + (eq["reputacion"] / 100.0) * 0.6
+                score = (
+                    factor_precio * afin_poder * bono_logistica * bono_web
+                    * bono_tam * bono_prod * prov["calidad"] * impulso_mkt
+                    * mp["bono_ia"] * factor_rep * med["alcance"]
+                    * eq["dossier_score"]
+                )
+                scores.append(score)
+
+            suma_scores = sum(scores) or 1.0
+            for eq, score in zip(competidores, scores):
+                key = (eq["id"], prod)
+                cuota = score / suma_scores
+                uds_dem = max(0, int(demanda_anillo * cuota * min(1.35, max(0.30, score / 2.2))))
+                demanda_mp[key] += uds_dem
+                demanda_dist_mp[key][dist] += uds_dem
+
+                pesos_pod = {
+                    pod: info_prod["afin_poder"][pod] * (1.35 if pod == eq["poder_obj"] else 0.85)
+                    for pod in PODERES
+                }
+                s_pod = sum(pesos_pod.values()) or 1.0
+                for pod in PODERES:
+                    demanda_poder_mp[key][pod] += int(round(uds_dem * (pesos_pod[pod] / s_pod)))
+
+    ventas_totales_mercado = 0.0
+    for eq in activos:
+        eid = eq["id"]
+        meq = meta_eq[eid]
+        prods_jugados = list(eq["decision_actual"]["productos"].keys())
+
+        tot_dem, tot_disp, tot_vend, tot_stock_fin, tot_rotura = 0, 0, 0, 0, 0
+        tot_ing, tot_fab, tot_log, tot_alm, tot_fdist, tot_mkt, tot_inv_p = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+        dist_sum = {d: 0 for d in DISTANCIAS}
+        pod_sum = {p: 0 for p in PODERES}
+        atrib_sum = {}
+        prov_deltas, transp_deltas, ia_scores = [], [], []
+
+        for p_name in prods_jugados:
+            key = (eid, p_name)
+            mp = meta_prod[key]
+            p_state = eq["productos_data"][p_name]
+            dem = demanda_mp[key]
+            disp = mp["stock_disponible"]
+            vend = min(dem, disp)
+            sob = max(0, disp - vend)
+            rot = max(0, dem - disp)
+
+            ing = vend * mp["precio"]
+            c_log = vend * mp["coste_unit_log"]
+            c_alm = sob * (PRODUCTOS[p_name]["coste_base"] * COSTE_STOCK_UNIT_RATIO)
+
+            p_state["stock"] = sob
+            factor_tend = random.uniform(0.90, 1.18)
+            p_state["prevision_demanda"] = max(10, int(dem * factor_tend))
+            p_state["tendencia_mercado"] = {
+                "factor": factor_tend,
+                "texto": "📈 Al alza" if factor_tend > 1.05 else ("📉 A la baja" if factor_tend < 0.96 else "➡️ Estable"),
+                "prevision_precisa": max(10, int(dem * factor_tend * random.uniform(0.97, 1.03))),
+            }
+
+            tot_dem += dem
+            tot_disp += disp
+            tot_vend += vend
+            tot_stock_fin += sob
+            tot_rotura += rot
+            tot_ing += ing
+            tot_fab += mp["coste_fab_total"]
+            tot_log += c_log
+            tot_alm += c_alm
+            tot_fdist += mp["coste_fijo_dist"]
+            tot_mkt += mp["gasto_mkt"]
+            tot_inv_p += mp["inv_p"]
+            prov_deltas.append(mp["rep_delta_prov"])
+            transp_deltas.append(mp["rep_delta_transp"])
+            ia_scores.append(mp["bono_ia"])
+
+            ratio_v = (vend / dem) if dem > 0 else 0.0
+            for d_k in DISTANCIAS:
+                dist_sum[d_k] += int(demanda_dist_mp[key][d_k] * ratio_v)
+            for p_k in PODERES:
+                pod_sum[p_k] += int(demanda_poder_mp[key][p_k] * ratio_v)
+
+            s_pesos = sum(mp["pesos_canales"].values())
+            if s_pesos > 0 and vend > 0:
+                for ch, peso in mp["pesos_canales"].items():
+                    atrib_sum[ch] = atrib_sum.get(ch, 0) + int(round(vend * (peso / s_pesos)))
+
+        ventas_totales_mercado += tot_ing
+        tot_inv = meq["inv_gen"] + tot_inv_p
+        coste_total = tot_fab + tot_log + tot_alm + tot_fdist + tot_mkt + tot_inv
+        beneficio = tot_ing - coste_total
+
+        avg_prov = round(sum(prov_deltas) / len(prov_deltas), 1)
+        avg_transp = round(sum(transp_deltas) / len(transp_deltas), 1)
+        avg_ia = sum(ia_scores) / len(ia_scores)
+
+        atencion_mult = 1.0 - (eq["tienda"]["Atención al cliente"] - 1) * 0.22
+        pen_rotura = round((min(12.0, (tot_rotura / max(1, tot_dem)) * 18.0)) * atencion_mult, 1) if tot_rotura > 0 else 0.0
+        bonus_atencion = round((eq["tienda"]["Atención al cliente"] - 1) * 1.5, 1)
+        bonus_benef = 2.0 if beneficio > 0 else -2.5
+        bonus_creativo = 2.0 if avg_ia > 1.0 else -1.5
+
+        eventos_rep = [
+            {"Factor": "Proveedor elegido", "Impacto": f"{avg_prov:+.1f}"},
+            {"Factor": "Rapidez transportista", "Impacto": f"{avg_transp:+.1f}"},
+            {"Factor": "Atención al cliente (tienda)", "Impacto": f"{bonus_atencion:+.1f}"},
+            {"Factor": "Rotura de stock", "Impacto": f"{-pen_rotura:+.1f}"},
+            {"Factor": "Resultado económico", "Impacto": f"{bonus_benef:+.1f}"},
+            {"Factor": "Calidad del creativo / copy", "Impacto": f"{bonus_creativo:+.1f}"},
+        ]
+        delta_rep = avg_prov + avg_transp + bonus_atencion - pen_rotura + bonus_benef + bonus_creativo
+
+        eq["fondos"] += (beneficio - meq["pago_prestamo"])
+        eq["reputacion"] = float(min(100.0, max(5.0, eq["reputacion"] + delta_rep)))
+        eq["informes_comprados"] = []
+
+        tot_v = max(1, tot_vend)
+        eq["analisis_clientes"].append({
+            "Ronda": ronda,
+            "Cerca (uds)": dist_sum["Cerca"], "Cerca (%)": round(dist_sum["Cerca"] / tot_v * 100, 1),
+            "Media (uds)": dist_sum["Media distancia"], "Media (%)": round(dist_sum["Media distancia"] / tot_v * 100, 1),
+            "Lejos (uds)": dist_sum["Lejos"], "Lejos (%)": round(dist_sum["Lejos"] / tot_v * 100, 1),
+        })
+
+        reg_pod = {"Ronda": ronda}
+        for pod in PODERES:
+            reg_pod[f"{pod} (uds)"] = pod_sum[pod]
+            reg_pod[f"{pod} (%)"] = round(pod_sum[pod] / tot_v * 100, 1)
+        eq["analisis_poder"].append(reg_pod)
+        eq["atribucion_canales"].append({"Ronda": ronda, "datos": atrib_sum})
+        eq["desglose_reputacion"].append({"Ronda": ronda, "eventos": eventos_rep, "delta_total": round(delta_rep, 1)})
+
+        reg = {
+            "Ronda": ronda,
+            "Equipo": nombre_visible_equipo(eq),
+            "Productos": len(prods_jugados),
+            "Demanda real": tot_dem,
+            "Stock disp.": tot_disp,
+            "Vendidas": tot_vend,
+            "Stock final": tot_stock_fin,
+            "Rotura": tot_rotura,
+            "Ingresos (€)": round(tot_ing, 2),
+            "Fabricación (€)": round(tot_fab, 2),
+            "Logística (€)": round(tot_log, 2),
+            "Almacenaje (€)": round(tot_alm, 2),
+            "Fijos dist. (€)": round(tot_fdist, 2),
+            "Marketing (€)": round(tot_mkt, 2),
+            "Inversiones (€)": round(tot_inv, 2),
+            "Cuota préstamo (€)": round(meq["pago_prestamo"], 2),
+            "Beneficio (€)": round(beneficio, 2),
+            "Fondos (€)": round(eq["fondos"], 2),
+            "Reputación": round(eq["reputacion"], 1),
+            "Eval. creativo": f"{avg_ia:.2f}x",
+            "Cuota gral. (%)": 0.0,
+        }
+        eq["historial"].append(reg)
+        st.session_state.historial_global.append(reg)
+
+    tot_m = ventas_totales_mercado or 1.0
+    for eq in activos:
+        reg = eq["historial"][-1]
+        reg["Cuota gral. (%)"] = round((reg["Ingresos (€)"] / tot_m) * 100, 1)
+
+    st.session_state.ronda_actual += 1
+    return True, f"Ronda {ronda} calculada para {len(activos)} equipos."
+
+
+def mostrar_podio(df_h):
+    ranking = df_h.groupby("Equipo", as_index=False).agg({
+        "Beneficio (€)": "sum",
+        "Vendidas": "sum",
+        "Ingresos (€)": "sum",
+        "Reputación": "last",
+        "Cuota gral. (%)": "last",
+        "Fondos (€)": "last",
+    }).sort_values(by="Beneficio (€)", ascending=False).reset_index(drop=True)
+    ranking.rename(columns={"Beneficio (€)": "Beneficio acumulado (€)"}, inplace=True)
+    medallas = ["🥇", "🥈", "🥉"]
+    ranking["Posición"] = [f"{medallas[i]} {i+1}º" if i < 3 else f"{i+1}º" for i in range(len(ranking))]
+    ranking["Estado"] = ranking["Fondos (€)"].apply(lambda x: "❌ Negativo (Suspenso)" if x < 0 else "✅ Positivo")
+    cols = ["Posición", "Equipo", "Beneficio acumulado (€)", "Fondos (€)", "Reputación", "Cuota gral. (%)", "Vendidas", "Estado"]
+    st.dataframe(ranking[cols], use_container_width=True, hide_index=True)
+    return ranking
+
+
+def render_contenido_informe(nom, eq, ultimo_h_global):
+    if nom == "Informe de competencia":
+        rivales = [
+            {
+                "Equipo": nombre_visible_equipo(o),
+                "Web": f"Niv. {o['web_nivel']}",
+                "Reputación": round(o["reputacion"], 1),
+                "Productos": len(catalogo_equipo(o)),
+            }
+            for o in st.session_state.equipos.values()
+            if o["setup_ok"] and o["id"] != eq["id"] and any(p in catalogo_equipo(eq) for p in catalogo_equipo(o))
+        ]
+        if rivales:
+            st.dataframe(pd.DataFrame(rivales), use_container_width=True, hide_index=True)
+        else:
+            st.caption("No hay otros equipos compitiendo en tus productos.")
+    elif nom == "Informe de comportamiento del consumidor":
+        info_p = PRODUCTOS[eq["producto_base"]]
+        coste_b = info_p["coste_base"]
+        dist_top = max(info_p["afin_dist"], key=info_p["afin_dist"].get)
+        poder_top = max(info_p["afin_poder"], key=info_p["afin_poder"].get)
+        p_min, p_max = round(coste_b * 1.9, 2), round(coste_b * 2.8, 2)
+        sensib = "Alta (busca ganga)" if poder_top in ["Bajo", "Medio-bajo"] else ("Media (equilibrado)" if poder_top == "Medio" else "Baja (valora marca/calidad)")
+        st.write(f"• **Perfil ideal:** `{poder_top}` | **Zona clave:** `{dist_top}`")
+        st.write(f"• **Sensibilidad al precio:** {sensib}")
+        st.write(f"• **Rango psicológico estimado ({eq['producto_base']}):** `{p_min:.2f} € – {p_max:.2f} €`")
+        mejores_cats = sorted(
+            [(cat, sum(1 for v in chs.values() if v["dist_opt"] == dist_top)) for cat, chs in CANALES_MKT.items()],
+            key=lambda x: x[1], reverse=True,
+        )
+        st.write(f"• **Categorías que mejor convierten:** {', '.join([c[0] for c in mejores_cats[:2] if c[1] > 0])}")
+        ult_d = eq["productos_data"][eq["producto_base"]].get("ultima_decision") or {}
+        p_act = ult_d.get("precio", coste_b * 2.2)
+        df_perd = pd.DataFrame({
+            "Motivo": ["Precio alto", "Falta de web", "Envío lento", "Rotura stock"],
+            "Peso": [
+                35 if p_act > p_max else (15 if p_act > p_min else 8),
+                30 if eq["web_nivel"] == 0 else (15 if eq["web_nivel"] == 1 else 5),
+                28 if ult_d.get("transportista", "").startswith("Coste bajo") else (12 if ult_d.get("transportista", "").startswith("Coste medio") else 4),
+                25 if ultimo_h_global["Rotura"] > 0 else 0,
+            ],
+        })
+        df_perd["%"] = (df_perd["Peso"] / (df_perd["Peso"].sum() or 1) * 100).round(1)
+        st.plotly_chart(px.bar(df_perd[df_perd["Peso"] > 0], x="Motivo", y="%", color="Motivo", title="Motivos de pérdida de clientes (%)"), use_container_width=True)
+    elif nom == "Informe de desglose de reputación":
+        ult_rep = eq["desglose_reputacion"][-1]
+        st.write(f"Variación Ronda {ult_rep['Ronda']}: **{ult_rep['delta_total']:+.1f} pts**")
+        st.dataframe(pd.DataFrame(ult_rep["eventos"]), use_container_width=True, hide_index=True)
+    elif nom == "Informe de eficiencia de marketing (CAC/ROI)":
+        ult_atrib = eq["atribucion_canales"][-1]["datos"]
+        costes_ch = {}
+        for p_name in catalogo_equipo(eq):
+            ud = eq["productos_data"][p_name].get("ultima_decision") or {}
+            for ch_n, ch_i in ud.get("canales_detalle", {}).items():
+                costes_ch[ch_n] = costes_ch.get(ch_n, 0.0) + ch_i["coste"]
+        filas_cac = []
+        for ch_nom, uds_cap in ult_atrib.items():
+            c_ch = costes_ch.get(ch_nom, 0.0)
+            cac = round(c_ch / uds_cap, 2) if uds_cap > 0 else c_ch
+            filas_cac.append({"Canal": ch_nom, "Inversión (€)": round(c_ch, 0), "Clientes": uds_cap, "CAC (€/cliente)": f"{cac:.2f} €" if c_ch > 0 else "0 € (Orgánico)"})
+        if filas_cac:
+            st.dataframe(pd.DataFrame(filas_cac), use_container_width=True, hide_index=True)
+    elif nom == "Informe de tendencias y previsión":
+        for p_name in catalogo_equipo(eq):
+            tend = eq["productos_data"][p_name].get("tendencia_mercado")
+            if tend:
+                st.write(f"• **{p_name}:** {tend['texto']} — Previsión afinada (±3%): ~**{tend['prevision_precisa']} uds**")
+
+
+# ==========================================================
+# BARRA LATERAL: LOGIN
+# ==========================================================
+st.sidebar.title("🚀 Acceso")
+st.sidebar.caption(f"Mercado total: **{MERCADO_USUARIOS:,} usuarios**".replace(",", "."))
+if st.sidebar.button("🔄 Actualizar datos", use_container_width=True):
+    cargar_estado_db()
+    st.rerun()
+
+rol = st.sidebar.radio("Tipo de usuario", ["Equipo (Alumno)", "Profesor"])
+
+if rol == "Profesor":
+    pass_profe = st.sidebar.text_input("Contraseña del profesor", type="password")
+    if pass_profe != PROFE_PASS:
+        st.title("Panel del Profesor")
+        st.info("Introduce la contraseña del profesor en la barra lateral (por defecto: `profe123`).")
+        st.stop()
+
+    st.title("👨‍🏫 Panel del Profesor")
+    cfg = st.session_state.config
+    finalizado = st.session_state.ronda_actual > cfg["total_rondas"]
+    total_rondas = cfg["total_rondas"]
+    estado_txt = "🏁 **Finalizado**" if finalizado else f"Ronda **{st.session_state.ronda_actual}** de **{total_rondas}**"
+    st.write(f"**Estado actual:** {estado_txt}")
+
+    with st.expander("⚙️ Configurar / Reiniciar nueva partida"):
+        n_eq = st.number_input("Número de equipos", 2, 20, cfg["num_equipos"])
+        n_ron = st.number_input("Número de rondas", 5, 10, cfg["total_rondas"])
+        if st.button("Reiniciar partida completa"):
+            init_state(int(n_eq), int(n_ron))
+            guardar_estado_db()
+            st.success("Partida reiniciada.")
+            st.rerun()
+
+    filas = []
+    for eq in st.session_state.equipos.values():
+        filas.append({
+            "Equipo / Marca": nombre_visible_equipo(eq),
+            "Contraseña": eq["password"],
+            "Productos": len(catalogo_equipo(eq)) if eq["setup_ok"] else 0,
+            "Target": eq["poder_obj"],
+            "Web": f"Niv. {eq['web_nivel']}",
+            "Deuda (€)": eq["cuotas_prestamo_pendientes"] * CUOTA_PRESTAMO,
+            "Setup": "✅" if eq["setup_ok"] else "⏳",
+            "Enviado": "✅" if (eq["enviado_en_ronda"] == st.session_state.ronda_actual and st.session_state.ronda_actual > 0) else "⏳",
+            "Fondos (€)": round(eq["fondos"], 2),
+            "Reputación": round(eq["reputacion"], 1),
+        })
+    st.subheader("Estado de los equipos")
+    st.dataframe(pd.DataFrame(filas), use_container_width=True, hide_index=True)
+
+    if st.session_state.ronda_actual == 0:
+        if st.button("▶️ Iniciar Ronda 1 (cerrar selección ciega)", type="primary"):
+            st.session_state.ronda_actual = 1
+            guardar_estado_db()
+            st.rerun()
+    elif not finalizado:
+        if st.button(f"⚡ Calcular resultados de la Ronda {st.session_state.ronda_actual}", type="primary"):
+            ok, msg = calcular_ronda()
+            if ok:
+                guardar_estado_db()
+                st.success(msg)
+                st.rerun()
+            else:
+                st.warning(msg)
+    else:
+        st.success("🏁 La partida ha finalizado. Revisa el podio abajo.")
+
+    if st.session_state.historial_global:
+        st.divider()
+        st.subheader("🏆 Clasificación y Podio")
+        ranking = mostrar_podio(pd.DataFrame(st.session_state.historial_global))
+        c1, c2 = st.columns(2)
+        with c1:
+            st.plotly_chart(px.bar(ranking, x="Equipo", y="Beneficio acumulado (€)", color="Equipo", title="Beneficio acumulado (€)"), use_container_width=True)
+        with c2:
+            st.plotly_chart(px.pie(ranking, names="Equipo", values="Cuota gral. (%)", title="Cuota de mercado general (%)"), use_container_width=True)
+
+else:
+    opciones_eq = list(st.session_state.equipos.keys())
+    id_eq = st.sidebar.selectbox(
+        "Selecciona tu equipo",
+        opciones_eq,
+        format_func=lambda k: nombre_visible_equipo(st.session_state.equipos[k]),
+    )
+    pass_eq = st.sidebar.text_input("Contraseña del equipo", type="password", help="Demo: equipo1 = 1111, equipo2 = 2222...")
+    eq = st.session_state.equipos[id_eq]
+
+    if pass_eq != eq["password"]:
+        st.title("📈 Simulador de Estrategia de Marketing")
+        st.info("Selecciona tu equipo en la barra lateral e introduce tu contraseña para acceder.")
+        st.stop()
+
+    cfg = st.session_state.config
+    finalizado = st.session_state.ronda_actual > cfg["total_rondas"]
+    total_stock = sum(p["stock"] for p in eq["productos_data"].values()) if eq["productos_data"] else 0
+
+    st.title(f"🏢 {nombre_visible_equipo(eq)}")
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Fondos disponibles", f"{eq['fondos']:,.2f} €")
+    m2.metric("Reputación", f"{eq['reputacion']:.1f} / 100")
+    m3.metric("Stock total", f"{total_stock} uds")
+    m4.metric("Ronda", "Finalizado" if finalizado else f"{st.session_state.ronda_actual} / {cfg['total_rondas']}")
+
+    # -------- RONDA 0: CONFIGURACIÓN INICIAL --------
+    if not eq["setup_ok"]:
+        st.subheader("Ronda 0: Identidad de marca y producto (confidencial)")
+        prod_sel = st.selectbox("Elige tu primer producto físico", list(PRODUCTOS.keys()), key=f"setup_prod_{id_eq}")
+        st.info(
+            f"**{prod_sel}:** {PRODUCTOS[prod_sel]['desc']} "
+            f"(Coste base proveedor medio: **{PRODUCTOS[prod_sel]['coste_base']} €/ud** | Demanda ref.: ~**{PRODUCTOS[prod_sel]['demanda_base']} uds/ronda**)"
+        )
+        with st.form("form_setup"):
+            marca = st.text_input("Nombre de tu marca / equipo", value=eq["marca"])
+            poder = st.selectbox("Perfil socioeconómico objetivo", PODERES, index=2)
+            dossier = st.file_uploader("Dossier de branding (PDF) — ajusta tu reputación inicial", type=["pdf"])
+            logo = st.file_uploader("Logo de la marca (JPG/PNG)", type=["jpg", "jpeg", "png"])
+            img_prod = st.file_uploader("Imagen de muestra del producto", type=["jpg", "jpeg", "png"])
+
+            if st.form_submit_button("💾 Guardar configuración inicial", type="primary"):
+                if not marca.strip():
+                    st.warning("Introduce el nombre de tu marca / equipo.")
+                else:
+                    eq["marca"] = marca.strip()
+                    eq["producto_base"] = prod_sel
+                    eq["productos_data"][prod_sel] = nuevo_estado_producto()
+                    eq["poder_obj"] = poder
+                    eq["archivos"]["dossier"] = dossier.name if dossier else None
+                    eq["archivos"]["logo"] = logo.name if logo else None
+                    eq["archivos"]["imagen_prod"] = img_prod.name if img_prod else None
+                    eq["reputacion"] = 55.0 if dossier is not None else 45.0
+                    eq["dossier_score"] = 1.05 if dossier is not None else 0.95
+                    eq["setup_ok"] = True
+                    guardar_estado_db()
+                    st.success("¡Configuración guardada! Espera a que el profesor inicie la Ronda 1.")
+                    st.rerun()
+        st.stop()
+
+    if st.session_state.ronda_actual == 0:
+        st.success(f"Configuración lista para **{nombre_visible_equipo(eq)}** ({eq['producto_base']}). Esperando a que el profesor inicie la Ronda 1.")
+        st.stop()
+
+    # ==========================================================
+    # 2 PANTALLAS PRINCIPALES
+    # ==========================================================
+    tab_decisiones, tab_resultados = st.tabs(["🧭 Toma de decisiones", "📊 Análisis de resultados"])
+
+    with tab_decisiones:
+        if finalizado:
+            st.success("🏁 **Partida finalizada.** Consulta el podio y tus resultados en la pestaña **Análisis de resultados**.")
+        else:
+            if eq["enviado_en_ronda"] == st.session_state.ronda_actual:
+                st.success("✅ Decisiones enviadas para esta ronda. Puedes modificarlas hasta que el profesor la cierre.")
+            if eq["cuotas_prestamo_pendientes"] > 0:
+                st.warning(f"🏦 Tienes un préstamo activo: se descontará una cuota de **{CUOTA_PRESTAMO:,.0f} €** al cierre de esta ronda ({eq['cuotas_prestamo_pendientes']} cuota(s) restante(s)).")
+
+            sub_general, sub_mix = st.tabs(["1️⃣ General (Inversiones, Innovación y Préstamos)", "2️⃣ Marketing Mix por Producto"])
+
+            with sub_general:
+                c_g1, c_g2 = st.columns(2)
+                with c_g1:
+                    st.markdown("#### 💡 Innovación (Nuevo Producto)")
+                    disponibles_innov = [p for p in PRODUCTOS.keys() if p not in catalogo_equipo(eq)]
+                    nuevo_prod = "Ninguno"
+                    if disponibles_innov:
+                        nuevo_prod = st.selectbox(
+                            f"Lanzar nuevo producto (+{COSTE_INNOVACION_PRODUCTO:,.0f} € — gestionable desde la próxima ronda)",
+                            ["Ninguno"] + disponibles_innov,
+                            key=f"innov_{id_eq}",
+                        )
+                    else:
+                        st.caption("Ya tienes todos los productos del mercado.")
+
+                    st.markdown("#### 🔄 Rebranding")
+                    rebranding_check = False
+                    nuevo_poder_reb = eq["poder_obj"]
+                    nuevo_dossier_reb = None
+                    if st.session_state.ronda_actual >= RONDA_MIN_REBRANDING:
+                        rebranding_check = st.checkbox(f"Realizar Rebranding ({COSTE_REBRANDING:,.0f} € — requiere nuevo dossier)", key=f"reb_{id_eq}")
+                        if rebranding_check:
+                            nuevo_poder_reb = st.selectbox("Nuevo perfil socioeconómico objetivo", PODERES, index=PODERES.index(eq["poder_obj"]), key=f"reb_pod_{id_eq}")
+                            nuevo_dossier_reb = st.file_uploader("Nuevo dossier de branding (PDF obligatorio)", type=["pdf"], key=f"reb_pdf_{id_eq}")
+                    else:
+                        st.caption(f"Disponible a partir de la Ronda {RONDA_MIN_REBRANDING} ({COSTE_REBRANDING:,.0f} €).")
+
+                    st.markdown("#### 🏦 Préstamo bancario")
+                    puede_prestamo = (st.session_state.ronda_actual - eq["ultima_ronda_prestamo"]) >= 2
+                    if puede_prestamo:
+                        if st.button(f"Pedir préstamo de {IMPORTE_PRESTAMO:,.0f} €"):
+                            modal_confirmar_prestamo(eq)
+                    else:
+                        st.caption("Ya pediste un préstamo recientemente (máximo 1 cada 2 rondas).")
+
+                with c_g2:
+                    st.markdown("#### 🏗️ Mejoras de Activos")
+                    mejorar_web = False
+                    if eq["web_nivel"] < 3:
+                        sig_w = eq["web_nivel"] + 1
+                        label_w = f"🌐 Crear Página Web (Nivel 1) — {COSTE_WEB[sig_w]:,.0f} €" if eq["web_nivel"] == 0 else f"🌐 Mejorar Página Web a Nivel {sig_w} — {COSTE_WEB[sig_w]:,.0f} €"
+                        mejorar_web = st.checkbox(label_w, key=f"web_{id_eq}")
+                    else:
+                        st.caption("🌐 Página Web al máximo (Nivel 3).")
+
+                    mejorar_tienda = {}
+                    st.markdown("**🏪 Tienda propia (3 vías, máx. Nivel 3):**")
+                    for via in ["Atención al cliente", "Tamaño", "Diseño"]:
+                        niv = eq["tienda"][via]
+                        if niv < 3:
+                            sig_t = niv + 1
+                            mejorar_tienda[via] = st.checkbox(
+                                f"{via}: Niv. {niv} → Niv. {sig_t} ({COSTE_TIENDA_VIA[sig_t]:,.0f} €)",
+                                key=f"tienda_{id_eq}_{via}",
+                            )
+                        else:
+                            st.caption(f"{via}: Nivel 3 (máximo).")
+                            mejorar_tienda[via] = False
+
+            decisiones_prods = {}
+            tot_fab_all, tot_fdist_all, tot_mkt_all, tot_inv_p_all = 0.0, 0.0, 0.0, 0.0
+            faltan_creativos = []
+            exceso_organicos = []
+
+            with sub_mix:
+                prods_cat = catalogo_equipo(eq)
+                tabs_prods = st.tabs([f"📦 {p}" for p in prods_cat])
+
+                for tab_p, p_name in zip(tabs_prods, prods_cat):
+                    with tab_p:
+                        p_info = PRODUCTOS[p_name]
+                        p_state = eq["productos_data"][p_name]
+                        if p_state["prevision_demanda"]:
+                            st.info(f"🔮 **Estimación de demanda ({p_name}):** ~**{p_state['prevision_demanda']} uds** | Stock actual: **{p_state['stock']} uds**")
+                        else:
+                            st.info(f"🔮 **Demanda base ({p_name}):** ~**{p_info['demanda_base']} uds/ronda** | Stock actual: **{p_state['stock']} uds**")
+
+                        cm1, cm2 = st.columns(2)
+                        with cm1:
+                            def_uds = p_state["prevision_demanda"] or p_info["demanda_base"]
+                            uds_producir = st.number_input(
+                                "Unidades a producir esta ronda",
+                                min_value=0, max_value=10000, value=int(def_uds), step=10,
+                                key=f"uds_{id_eq}_{p_name}",
+                            )
+                            opciones_prov = ["Fábrica propia (ya instalada)"] if p_state["fabrica_propia"] else list(PROVEEDORES.keys())
+                            prov_sel = st.selectbox("Proveedor / Fabricación", opciones_prov, key=f"prov_{id_eq}_{p_name}")
+                            prov_key = f"Fábrica propia (inversión {COSTE_FABRICA_PROPIA:,.0f} €)" if prov_sel.startswith("Fábrica propia") else prov_sel
+                            coste_unit_fab = p_info["coste_base"] * PROVEEDORES[prov_key]["mult_coste"]
+                            coste_fab_total = uds_producir * coste_unit_fab
+
+                            mejorar_producto = False
+                            if p_state["nivel"] < 3:
+                                sig_p = p_state["nivel"] + 1
+                                mejorar_producto = st.checkbox(
+                                    f"⭐ Mejorar producto: Niv. {p_state['nivel']} → Niv. {sig_p} ({COSTE_PROD_MEJORA[sig_p]:,.0f} €)",
+                                    key=f"mej_{id_eq}_{p_name}",
+                                )
+                            else:
+                                st.caption("⭐ Producto al máximo (Nivel 3).")
+
+                            transp_sel = st.selectbox("Transportista", list(TRANSPORTISTAS.keys()), index=1, key=f"tr_{id_eq}_{p_name}")
+                            med_sel = st.selectbox("Medio de distribución", list(MEDIOS_DIST.keys()), key=f"md_{id_eq}_{p_name}")
+                            coste_unit_log = TRANSPORTISTAS[transp_sel]["coste_unit"]
+                            coste_fijo_dist = TRANSPORTISTAS[transp_sel]["coste_fijo"] + MEDIOS_DIST[med_sel]["coste_fijo"]
+
+                            precio = st.number_input(
+                                "Precio de venta unitario (€)",
+                                min_value=1.0, max_value=500.0,
+                                value=round((coste_unit_fab + coste_unit_log) * 2.2, 2),
+                                step=1.0, key=f"pr_{id_eq}_{p_name}",
+                            )
+                            st.caption(
+                                f"Coste unit.: **{coste_unit_fab:.2f} € fab.** + **{coste_unit_log:.2f} € transp.** = **{coste_unit_fab + coste_unit_log:.2f} €/ud** | "
+                                f"Fab. total: **{coste_fab_total:,.2f} €** | Fijos dist.: **{coste_fijo_dist:,.0f} €**"
+                            )
+
+                        with cm2:
+                            canales_detalle = {}
+                            gasto_mkt = 0.0
+                            alcance_total_est = 0
+                            num_org = 0
+                            for cat, chs in CANALES_MKT.items():
+                                elegidos = st.multiselect(cat, list(chs.keys()), key=f"mkt_{id_eq}_{p_name}_{cat}")
+                                if cat.startswith("Orgánico"):
+                                    num_org += len(elegidos)
+                                for ch in elegidos:
+                                    c_base = chs[ch]
+                                    if c_base["coste"] > 0:
+                                        intens = st.select_slider(f"Intensidad — {ch}", options=INTENSIDADES, value="Medio", key=f"int_{id_eq}_{p_name}_{ch}")
+                                        mult = MULT_INTENSIDAD[intens]
+                                    else:
+                                        intens = "Orgánico"
+                                        mult = {"coste": 0.0, "impacto": 1.0, "alcance": 1.0}
+                                    coste_ch = round(c_base["coste"] * mult["coste"], 0)
+                                    imp_ch = c_base["impacto"] * mult["impacto"]
+                                    alc_ch = int(c_base["alcance_base"] * mult["alcance"])
+                                    gasto_mkt += coste_ch
+                                    alcance_total_est += alc_ch
+                                    canales_detalle[ch] = {"coste": coste_ch, "impacto": imp_ch, "alcance": alc_ch, "dist_opt": c_base["dist_opt"], "intensidad": intens}
+                                    st.caption(f"↳ **{ch}** ({intens}): **{coste_ch:,.0f} €** | Alcance est.: ~**{alc_ch:,}**".replace(",", "."))
+
+                            if num_org > MAX_ORGANICOS_POR_RONDA:
+                                st.error(f"Máximo {MAX_ORGANICOS_POR_RONDA} canales orgánicos por producto.")
+                                exceso_organicos.append(p_name)
+
+                            copy_rrss = st.text_area("Copy / texto RRSS (obligatorio)", key=f"cp_{id_eq}_{p_name}")
+                            archivo_creativo = st.file_uploader("Creativo RRSS (imagen o vídeo máx. 20 seg)", type=["jpg", "jpeg", "png", "mp4", "mov", "webm"], key=f"fl_{id_eq}_{p_name}")
+                            if not copy_rrss.strip() or archivo_creativo is None:
+                                faltan_creativos.append(p_name)
+
+                        inv_p = (
+                            (COSTE_FABRICA_PROPIA if prov_sel.startswith("Fábrica propia") and not p_state["fabrica_propia"] else 0.0)
+                            + (COSTE_PROD_MEJORA[p_state["nivel"] + 1] if mejorar_producto else 0.0)
+                        )
+                        tot_fab_all += coste_fab_total
+                        tot_fdist_all += coste_fijo_dist
+                        tot_mkt_all += gasto_mkt
+                        tot_inv_p_all += inv_p
+
+                        decisiones_prods[p_name] = {
+                            "proveedor": prov_key,
+                            "unidades_producir": int(uds_producir),
+                            "mejorar_producto": mejorar_producto,
+                            "transportista": transp_sel,
+                            "medio_dist": med_sel,
+                            "precio": precio,
+                            "canales_detalle": canales_detalle,
+                            "copy_rrss": copy_rrss,
+                            "archivo_creativo": archivo_creativo.name if archivo_creativo else None,
+                        }
+
+            inv_gen_est = (
+                (COSTE_WEB[eq["web_nivel"] + 1] if mejorar_web else 0.0)
+                + sum(COSTE_TIENDA_VIA[eq["tienda"][v] + 1] for v, ok in mejorar_tienda.items() if ok)
+                + (COSTE_INNOVACION_PRODUCTO if nuevo_prod != "Ninguno" else 0.0)
+                + (COSTE_REBRANDING if rebranding_check else 0.0)
+            )
+            total_comprometido = tot_fab_all + tot_fdist_all + tot_mkt_all + tot_inv_p_all + inv_gen_est
+            restante = eq["fondos"] - total_comprometido
+
+            st.divider()
+            r1, r2, r3, r4 = st.columns(4)
+            r1.metric("Fabricación (total)", f"{tot_fab_all:,.0f} €")
+            r2.metric("Marketing (total)", f"{tot_mkt_all:,.0f} €")
+            r3.metric("Fijos dist. + Inversiones", f"{tot_fdist_all + tot_inv_p_all + inv_gen_est:,.0f} €")
+            if restante < 0:
+                r4.markdown(f"<div style='padding:10px;border-radius:8px;background:#ffe6e6;color:#b30000;font-weight:bold;'>❌ Saldo restante: {restante:,.2f} €<br/>Te has pasado de presupuesto</div>", unsafe_allow_html=True)
+            else:
+                r4.metric("Saldo restante tras enviar", f"{restante:,.2f} €")
+
+            bloqueado = (restante < 0) or bool(exceso_organicos)
+            if st.button("📤 Enviar decisiones de la ronda", type="primary", use_container_width=True, disabled=bloqueado):
+                if rebranding_check and nuevo_dossier_reb is None:
+                    st.warning("Para aplicar el rebranding debes subir el nuevo dossier en PDF.")
+                elif faltan_creativos:
+                    st.warning(f"Falta el copy o el creativo de RRSS en: {', '.join(faltan_creativos)}.")
+                else:
+                    eq["decision_actual"] = {
+                        "general": {
+                            "nuevo_producto": None if nuevo_prod == "Ninguno" else nuevo_prod,
+                            "mejorar_web": mejorar_web,
+                            "mejorar_tienda": mejorar_tienda,
+                            "rebranding_aplicado": rebranding_check,
+                            "nuevo_poder_rebranding": nuevo_poder_reb,
+                            "nuevo_dossier": nuevo_dossier_reb.name if nuevo_dossier_reb else None,
+                        },
+                        "productos": decisiones_prods,
+                    }
+                    eq["enviado_en_ronda"] = st.session_state.ronda_actual
+                    guardar_estado_db()
+                    st.success("✅ Decisiones enviadas correctamente.")
+                    st.rerun()
+
+    # ==========================================================
+    # PANTALLA 2: ANÁLISIS DE RESULTADOS
+    # ==========================================================
+    with tab_resultados:
+        if finalizado and st.session_state.historial_global:
+            st.subheader("🏆 Podio Final")
+            mostrar_podio(pd.DataFrame(st.session_state.historial_global))
+            st.divider()
+
+        if not eq["historial"]:
+            st.info("Aún no hay resultados calculados. Cuando el profesor cierre la Ronda 1, verás aquí tu análisis completo.")
+        else:
+            df_h = pd.DataFrame(eq["historial"])
+            rondas_disp = [int(r) for r in df_h["Ronda"].tolist()]
+            ultimo_h_global = df_h.iloc[-1]
+
+            cv1, cv2 = st.columns([1.2, 1])
+            modo_vista = cv1.radio("Modo de visualización", ["Ver una ronda concreta", "Evolución (todas las rondas)"], horizontal=True)
+            ronda_sel = None
+            if modo_vista == "Ver una ronda concreta":
+                ronda_sel = cv2.selectbox("Selecciona la ronda", rondas_disp, index=len(rondas_disp) - 1)
+
+            st.subheader("📑 Desglose económico")
+            if modo_vista == "Ver una ronda concreta":
+                df_vista = df_h[df_h["Ronda"] == ronda_sel]
+                st.dataframe(df_vista, use_container_width=True, hide_index=True)
+
+                ultimo_h = df_vista.iloc[0]
+                if ultimo_h["Rotura"] > 0:
+                    st.warning(f"⚠️ En la Ronda {ronda_sel} tuviste rotura de stock: perdiste **{int(ultimo_h['Rotura'])} ventas**.")
+                if ultimo_h["Stock final"] > 0:
+                    st.info(f"📦 Te sobraron **{int(ultimo_h['Stock final'])} unidades** (coste de almacenaje: **{ultimo_h['Almacenaje (€)']} €**).")
+
+                idx_r = rondas_disp.index(ronda_sel)
+                col_a1, col_a2 = st.columns(2)
+                with col_a1:
+                    st.subheader("🗺️ Clientes por distancia")
+                    c_row = eq["analisis_clientes"][idx_r]
+                    st.plotly_chart(px.bar(pd.DataFrame({"Distancia": DISTANCIAS, "Unidades": [c_row["Cerca (uds)"], c_row["Media (uds)"], c_row["Lejos (uds)"]]}), x="Distancia", y="Unidades", color="Distancia", title=f"Origen — Ronda {ronda_sel}"), use_container_width=True)
+
+                    st.subheader("💳 Clientes por perfil socioeconómico")
+                    p_row = eq["analisis_poder"][idx_r]
+                    st.plotly_chart(px.bar(pd.DataFrame({"Perfil": PODERES, "Unidades": [p_row[f"{pod} (uds)"] for pod in PODERES]}), x="Perfil", y="Unidades", color="Perfil", title=f"Perfil socioeconómico — Ronda {ronda_sel}"), use_container_width=True)
+
+                with col_a2:
+                    st.subheader("📣 Clientes por medio de comunicación")
+                    atrib = eq["atribucion_canales"][idx_r]["datos"]
+                    if atrib:
+                        df_atrib = pd.DataFrame({"Medio": list(atrib.keys()), "Clientes captados": list(atrib.values())}).sort_values(by="Clientes captados", ascending=False)
+                        st.plotly_chart(px.bar(df_atrib, x="Medio", y="Clientes captados", color="Medio", title=f"Atribución — Ronda {ronda_sel}"), use_container_width=True)
+
+                    st.subheader("👤 Buyer Persona genérico")
+                    bp = PRODUCTOS[eq["producto_base"]]["persona"]
+                    st.info(f"**Edad:** {bp['edad']} | **Trabajo:** {bp['trabajo']}\n\n**Gustos:** {bp['gustos']}\n\n**Aficiones:** {bp['aficiones']}\n\n**Rutinas:** {bp['rutinas']}")
+            else:
+                st.dataframe(df_h, use_container_width=True, hide_index=True)
+                ev1, ev2 = st.columns(2)
+                with ev1:
+                    st.plotly_chart(px.line(df_h, x="Ronda", y=["Ingresos (€)", "Beneficio (€)", "Fondos (€)"], markers=True, title="Evolución financiera"), use_container_width=True)
+                with ev2:
+                    st.plotly_chart(px.line(df_h, x="Ronda", y=["Demanda real", "Vendidas", "Stock final"], markers=True, title="Evolución demanda vs. ventas y stock"), use_container_width=True)
+
+                ev3, ev4 = st.columns(2)
+                with ev3:
+                    st.plotly_chart(px.line(df_h, x="Ronda", y="Reputación", markers=True, title="Evolución de la reputación"), use_container_width=True)
+                    st.plotly_chart(px.bar(pd.DataFrame(eq["analisis_clientes"]), x="Ronda", y=["Cerca (uds)", "Media (uds)", "Lejos (uds)"], barmode="stack", title="Evolución clientes por distancia"), use_container_width=True)
+                with ev4:
+                    st.plotly_chart(px.line(df_h, x="Ronda", y="Cuota gral. (%)", markers=True, title="Evolución cuota de mercado (%)"), use_container_width=True)
+                    st.plotly_chart(px.bar(pd.DataFrame(eq["analisis_poder"]), x="Ronda", y=[f"{pod} (uds)" for pod in PODERES], barmode="stack", title="Evolución por perfil socioeconómico"), use_container_width=True)
+
+            # -------- INFORMES EXCLUSIVOS --------
+            st.divider()
+            st.subheader("🕵️ Informes exclusivos de mercado")
+            sub_inf_actual, sub_inf_antiguos = st.tabs(["🆕 Informes de esta ronda", "📁 Informes comprados anteriormente"])
+
+            with sub_inf_actual:
+                ronda_ult = int(ultimo_h_global["Ronda"])
+                cols_inf = st.columns(3)
+                for i, (nom, precio_i) in enumerate(COSTES_INFORMES.items()):
+                    with cols_inf[i % 3]:
+                        if nom in eq["informes_comprados"]:
+                            st.success(f"✅ {nom}")
+                            render_contenido_informe(nom, eq, ultimo_h_global)
+                        else:
+                            if st.button(f"Comprar {nom} ({precio_i:,.0f} €)", key=f"buy_{id_eq}_{nom}", disabled=eq["fondos"] < precio_i):
+                                modal_confirmar_informe(eq, nom, precio_i, ronda_ult)
+
+            with sub_inf_antiguos:
+                if not eq["historial_informes"]:
+                    st.caption("Todavía no has comprado ningún informe.")
+                else:
+                    df_inf_h = pd.DataFrame(eq["historial_informes"]).sort_values(by="Ronda", ascending=False)
+                    st.dataframe(df_inf_h, use_container_width=True, hide_index=True)
+                    st.caption("Cada informe se renueva al iniciar una nueva ronda para que puedas volver a comprarlo con datos actualizados.")
