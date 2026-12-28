@@ -5,7 +5,7 @@ import streamlit as st
 import pandas as pd
 import plotly.express as px
 from google import genai
-from google.oauth2 import service_account
+from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import build
 from googleapiclient.http import MediaIoBaseUpload
 from supabase import create_client, Client
@@ -72,17 +72,21 @@ def guardar_estado_db():
 # ==========================================================
 # CONEXIÓN A GOOGLE DRIVE (subida de PDFs, imágenes y vídeos)
 # ==========================================================
-GDRIVE_SCOPES = ["https://www.googleapis.com/auth/drive"]
+GDRIVE_SCOPES = ["https://www.googleapis.com/auth/drive.file"]
 
 
 @st.cache_resource
 def get_gdrive_service():
-    creds = service_account.Credentials.from_service_account_info(
-        dict(st.secrets["gdrive_service_account"]),
+    cfg = st.secrets["gdrive_oauth"]
+    creds = Credentials(
+        token=None,
+        refresh_token=cfg["refresh_token"],
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=cfg["client_id"],
+        client_secret=cfg["client_secret"],
         scopes=GDRIVE_SCOPES,
     )
     return build("drive", "v3", credentials=creds)
-
 
 def subir_a_drive(uploaded_file, prefijo: str = ""):
     """Sube un archivo de Streamlit a la carpeta configurada en Google Drive y devuelve su enlace."""
