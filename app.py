@@ -11,6 +11,54 @@ from googleapiclient.http import MediaIoBaseUpload
 from supabase import create_client, Client
 
 st.set_page_config(page_title="Simulador de Estrategia de Marketing", page_icon="🚀", layout="wide")
+# ==========================================================
+# ESTILO VISUAL PARA GRÁFICOS DE PLOTLY
+# ==========================================================
+PALETA_GRAFICOS = [
+    "#4F46E5",  # Índigo principal
+    "#0EA5E9",  # Azul cielo
+    "#10B981",  # Verde esmeralda
+    "#F59E0B",  # Ámbar
+    "#EC4899",  # Rosa
+    "#8B5CF6",  # Violeta
+    "#14B8A6",  # Turquesa
+    "#64748B",  # Gris pizarra
+]
+
+
+def estilizar_grafico(fig, titulo: str = None, es_linea: bool = False):
+    fig.update_layout(
+        title=dict(text=titulo, font=dict(size=15, color="#0F172A", family="Inter, sans-serif")) if titulo else None,
+        font=dict(family="Inter, sans-serif", color="#334155", size=12),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        margin=dict(l=10, r=10, t=45 if titulo else 20, b=10),
+        hovermode="x unified" if es_linea else "closest",
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.02,
+            xanchor="right",
+            x=1,
+            title=None,
+            font=dict(size=11),
+        ),
+        colorway=PALETA_GRAFICOS,
+    )
+    fig.update_xaxes(
+        showgrid=False,
+        linecolor="#E2E8F0",
+        tickfont=dict(color="#64748B"),
+        title_font=dict(color="#475569"),
+    )
+    fig.update_yaxes(
+        showgrid=True,
+        gridcolor="#F1F5F9",
+        zerolinecolor="#E2E8F0",
+        tickfont=dict(color="#64748B"),
+        title_font=dict(color="#475569"),
+    )
+    return fig
 st.markdown("""
 <style>
     /* Importar tipografía limpia (Inter) */
@@ -1360,7 +1408,7 @@ else:
                                 st.success("✅ Decisiones enviadas y archivos subidos a Google Drive.")
                                 st.rerun()
 
-    # ==========================================================
+# ==========================================================
     # PANTALLA 2: ANÁLISIS DE RESULTADOS
     # ==========================================================
     with tab_resultados:
@@ -1382,60 +1430,131 @@ else:
             if modo_vista == "Ver una ronda concreta":
                 ronda_sel = cv2.selectbox("Selecciona la ronda", rondas_disp, index=len(rondas_disp) - 1)
 
-            st.subheader("📑 Desglose económico")
             if modo_vista == "Ver una ronda concreta":
                 df_vista = df_h[df_h["Ronda"] == ronda_sel]
-                st.dataframe(df_vista, use_container_width=True, hide_index=True)
-
                 ultimo_h = df_vista.iloc[0]
+
+                # Tarjetas KPI rápidas de la ronda seleccionada
+                k1, k2, k3, k4 = st.columns(4)
+                k1.metric("Ingresos", f"{ultimo_h['Ingresos (€)']:,.2f} €")
+                k2.metric(
+                    "Beneficio",
+                    f"{ultimo_h['Beneficio (€)']:,.2f} €",
+                    delta="Positivo" if ultimo_h["Beneficio (€)"] >= 0 else "Pérdidas",
+                    delta_color="normal" if ultimo_h["Beneficio (€)"] >= 0 else "inverse",
+                )
+                k3.metric("Unidades vendidas", f"{int(ultimo_h['Vendidas']):,} uds".replace(",", "."))
+                k4.metric("Cuota de mercado", f"{ultimo_h['Cuota gral. (%)']:.1f} %")
+
                 if ultimo_h["Rotura"] > 0:
                     st.warning(f"⚠️ En la Ronda {ronda_sel} tuviste rotura de stock: perdiste **{int(ultimo_h['Rotura'])} ventas**.")
                 if ultimo_h["Stock final"] > 0:
                     st.info(f"📦 Te sobraron **{int(ultimo_h['Stock final'])} unidades** (coste de almacenaje: **{ultimo_h['Almacenaje (€)']} €**).")
 
+                with st.container(border=True):
+                    st.markdown("#### 📑 Desglose económico")
+                    st.dataframe(df_vista, use_container_width=True, hide_index=True)
+
                 # Feedback de Gemini para la ronda seleccionada
                 fb_lista = [f for f in eq.get("feedback_ia", []) if f["Ronda"] == ronda_sel]
                 if fb_lista:
-                    st.subheader("🤖 Evaluación IA del copy (Gemini)")
-                    for item in fb_lista[0]["items"]:
-                        st.info(f"**{item['Producto']}** (`{item['Multiplicador']:.2f}x`): {item['Feedback']}")
+                    with st.container(border=True):
+                        st.markdown("#### 🤖 Evaluación IA del copy (Gemini)")
+                        for item in fb_lista[0]["items"]:
+                            st.info(f"**{item['Producto']}** (`{item['Multiplicador']:.2f}x`): {item['Feedback']}")
 
                 idx_r = rondas_disp.index(ronda_sel)
                 col_a1, col_a2 = st.columns(2)
                 with col_a1:
-                    st.subheader("🗺️ Clientes por distancia")
-                    c_row = eq["analisis_clientes"][idx_r]
-                    st.plotly_chart(px.bar(pd.DataFrame({"Distancia": DISTANCIAS, "Unidades": [c_row["Cerca (uds)"], c_row["Media (uds)"], c_row["Lejos (uds)"]]}), x="Distancia", y="Unidades", color="Distancia", title=f"Origen — Ronda {ronda_sel}"), use_container_width=True)
+                    with st.container(border=True):
+                        c_row = eq["analisis_clientes"][idx_r]
+                        df_dist = pd.DataFrame({
+                            "Distancia": DISTANCIAS,
+                            "Unidades": [c_row["Cerca (uds)"], c_row["Media (uds)"], c_row["Lejos (uds)"]],
+                        })
+                        fig_dist = px.bar(df_dist, x="Distancia", y="Unidades", color="Distancia", color_discrete_sequence=PALETA_GRAFICOS)
+                        fig_dist.update_traces(marker_line_width=0, corner_radius=6) if hasattr(fig_dist.data[0], "corner_radius") else fig_dist.update_traces(marker_line_width=0)
+                        st.plotly_chart(estilizar_grafico(fig_dist, f"🗺️ Origen de clientes — Ronda {ronda_sel}"), use_container_width=True)
 
-                    st.subheader("💳 Clientes por perfil socioeconómico")
-                    p_row = eq["analisis_poder"][idx_r]
-                    st.plotly_chart(px.bar(pd.DataFrame({"Perfil": PODERES, "Unidades": [p_row[f"{pod} (uds)"] for pod in PODERES]}), x="Perfil", y="Unidades", color="Perfil", title=f"Perfil socioeconómico — Ronda {ronda_sel}"), use_container_width=True)
+                    with st.container(border=True):
+                        p_row = eq["analisis_poder"][idx_r]
+                        df_pod = pd.DataFrame({
+                            "Perfil": PODERES,
+                            "Unidades": [p_row[f"{pod} (uds)"] for pod in PODERES],
+                        })
+                        fig_pod = px.bar(df_pod, x="Perfil", y="Unidades", color="Perfil", color_discrete_sequence=PALETA_GRAFICOS)
+                        fig_pod.update_traces(marker_line_width=0)
+                        st.plotly_chart(estilizar_grafico(fig_pod, f"💳 Perfil socioeconómico — Ronda {ronda_sel}"), use_container_width=True)
 
                 with col_a2:
-                    st.subheader("📣 Clientes por medio de comunicación")
-                    atrib = eq["atribucion_canales"][idx_r]["datos"]
-                    if atrib:
-                        df_atrib = pd.DataFrame({"Medio": list(atrib.keys()), "Clientes captados": list(atrib.values())}).sort_values(by="Clientes captados", ascending=False)
-                        st.plotly_chart(px.bar(df_atrib, x="Medio", y="Clientes captados", color="Medio", title=f"Atribución — Ronda {ronda_sel}"), use_container_width=True)
+                    with st.container(border=True):
+                        atrib = eq["atribucion_canales"][idx_r]["datos"]
+                        if atrib:
+                            df_atrib = pd.DataFrame({"Medio": list(atrib.keys()), "Clientes captados": list(atrib.values())}).sort_values(by="Clientes captados", ascending=True)
+                            fig_atrib = px.bar(df_atrib, x="Clientes captados", y="Medio", orientation="h", color_discrete_sequence=["#4F46E5"])
+                            fig_atrib.update_traces(marker_line_width=0)
+                            st.plotly_chart(estilizar_grafico(fig_atrib, f"📣 Atribución por medio — Ronda {ronda_sel}"), use_container_width=True)
+                        else:
+                            st.caption("Sin datos de atribución para esta ronda.")
 
-                    st.subheader("👤 Buyer Persona genérico")
-                    bp = PRODUCTOS[eq["producto_base"]]["persona"]
-                    st.info(f"**Edad:** {bp['edad']} | **Trabajo:** {bp['trabajo']}\n\n**Gustos:** {bp['gustos']}\n\n**Aficiones:** {bp['aficiones']}\n\n**Rutinas:** {bp['rutinas']}")
+                    with st.container(border=True):
+                        st.markdown("#### 👤 Buyer Persona genérico")
+                        bp = PRODUCTOS[eq["producto_base"]]["persona"]
+                        st.write(f"**Edad:** {bp['edad']}  \n**Trabajo:** {bp['trabajo']}")
+                        st.write(f"**Gustos:** {bp['gustos']}")
+                        st.write(f"**Aficiones:** {bp['aficiones']}")
+                        st.write(f"**Rutinas:** {bp['rutinas']}")
             else:
-                st.dataframe(df_h, use_container_width=True, hide_index=True)
+                with st.container(border=True):
+                    st.markdown("#### 📑 Historial económico completo")
+                    st.dataframe(df_h, use_container_width=True, hide_index=True)
+
                 ev1, ev2 = st.columns(2)
                 with ev1:
-                    st.plotly_chart(px.line(df_h, x="Ronda", y=["Ingresos (€)", "Beneficio (€)", "Fondos (€)"], markers=True, title="Evolución financiera"), use_container_width=True)
-                with ev2:
-                    st.plotly_chart(px.line(df_h, x="Ronda", y=["Demanda real", "Vendidas", "Stock final"], markers=True, title="Evolución demanda vs. ventas y stock"), use_container_width=True)
+                    with st.container(border=True):
+                        fig_fin = px.line(
+                            df_h, x="Ronda", y=["Ingresos (€)", "Beneficio (€)", "Fondos (€)"],
+                            markers=True, color_discrete_sequence=PALETA_GRAFICOS,
+                        )
+                        fig_fin.update_traces(line=dict(width=3), marker=dict(size=7))
+                        st.plotly_chart(estilizar_grafico(fig_fin, "💰 Evolución financiera", es_linea=True), use_container_width=True)
 
-                ev3, ev4 = st.columns(2)
-                with ev3:
-                    st.plotly_chart(px.line(df_h, x="Ronda", y="Reputación", markers=True, title="Evolución de la reputación"), use_container_width=True)
-                    st.plotly_chart(px.bar(pd.DataFrame(eq["analisis_clientes"]), x="Ronda", y=["Cerca (uds)", "Media (uds)", "Lejos (uds)"], barmode="stack", title="Evolución clientes por distancia"), use_container_width=True)
-                with ev4:
-                    st.plotly_chart(px.line(df_h, x="Ronda", y="Cuota gral. (%)", markers=True, title="Evolución cuota de mercado (%)"), use_container_width=True)
-                    st.plotly_chart(px.bar(pd.DataFrame(eq["analisis_poder"]), x="Ronda", y=[f"{pod} (uds)" for pod in PODERES], barmode="stack", title="Evolución por perfil socioeconómico"), use_container_width=True)
+                    with st.container(border=True):
+                        fig_rep = px.line(df_h, x="Ronda", y="Reputación", markers=True, color_discrete_sequence=["#4F46E5"])
+                        fig_rep.update_traces(line=dict(width=3), marker=dict(size=7))
+                        st.plotly_chart(estilizar_grafico(fig_rep, "⭐ Evolución de la reputación", es_linea=True), use_container_width=True)
+
+                    with st.container(border=True):
+                        fig_cdist = px.bar(
+                            pd.DataFrame(eq["analisis_clientes"]), x="Ronda",
+                            y=["Cerca (uds)", "Media (uds)", "Lejos (uds)"],
+                            barmode="stack", color_discrete_sequence=PALETA_GRAFICOS,
+                        )
+                        fig_cdist.update_traces(marker_line_width=0)
+                        st.plotly_chart(estilizar_grafico(fig_cdist, "🗺️ Evolución clientes por distancia"), use_container_width=True)
+
+                with ev2:
+                    with st.container(border=True):
+                        fig_dem = px.line(
+                            df_h, x="Ronda", y=["Demanda real", "Vendidas", "Stock final"],
+                            markers=True, color_discrete_sequence=PALETA_GRAFICOS,
+                        )
+                        fig_dem.update_traces(line=dict(width=3), marker=dict(size=7))
+                        st.plotly_chart(estilizar_grafico(fig_dem, "📦 Demanda vs. ventas y stock", es_linea=True), use_container_width=True)
+
+                    with st.container(border=True):
+                        fig_cuota = px.line(df_h, x="Ronda", y="Cuota gral. (%)", markers=True, color_discrete_sequence=["#0EA5E9"])
+                        fig_cuota.update_traces(line=dict(width=3), marker=dict(size=7))
+                        st.plotly_chart(estilizar_grafico(fig_cuota, "📊 Evolución cuota de mercado (%)", es_linea=True), use_container_width=True)
+
+                    with st.container(border=True):
+                        fig_cpod = px.bar(
+                            pd.DataFrame(eq["analisis_poder"]), x="Ronda",
+                            y=[f"{pod} (uds)" for pod in PODERES],
+                            barmode="stack", color_discrete_sequence=PALETA_GRAFICOS,
+                        )
+                        fig_cpod.update_traces(marker_line_width=0)
+                        st.plotly_chart(estilizar_grafico(fig_cpod, "💳 Evolución por perfil socioeconómico"), use_container_width=True)
 
             # -------- INFORMES EXCLUSIVOS --------
             st.divider()
@@ -1447,12 +1566,15 @@ else:
                 cols_inf = st.columns(3)
                 for i, (nom, precio_i) in enumerate(COSTES_INFORMES.items()):
                     with cols_inf[i % 3]:
-                        if nom in eq["informes_comprados"]:
-                            st.success(f"✅ {nom}")
-                            render_contenido_informe(nom, eq, ultimo_h_global)
-                        else:
-                            if st.button(f"Comprar {nom} ({precio_i:,.0f} €)", key=f"buy_{id_eq}_{nom}", disabled=eq["fondos"] < precio_i):
-                                modal_confirmar_informe(eq, nom, precio_i, ronda_ult)
+                        with st.container(border=True):
+                            if nom in eq["informes_comprados"]:
+                                st.success(f"✅ {nom}")
+                                render_contenido_informe(nom, eq, ultimo_h_global)
+                            else:
+                                st.markdown(f"**{nom}**")
+                                st.caption(f"Coste: **{precio_i:,.0f} €**")
+                                if st.button("Comprar informe", key=f"buy_{id_eq}_{nom}", disabled=eq["fondos"] < precio_i, use_container_width=True):
+                                    modal_confirmar_informe(eq, nom, precio_i, ronda_ult)
 
             with sub_inf_antiguos:
                 if not eq["historial_informes"]:
