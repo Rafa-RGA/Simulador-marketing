@@ -1017,7 +1017,7 @@ if st.session_state.sesion_rol is None:
                     eq_sel = st.selectbox(
                         "Selecciona tu equipo",
                         opciones_eq,
-                        format_func=lambda k: f"{k} — {st.session_state.equipos[k].get('nombre_marca') or 'Sin nombre'}",
+                        format_func=lambda k: (st.session_state.equipos[k].get('nombre_marca') or st.session_state.equipos[k].get('marca') or "").strip() or k,
                     )
                     pwd_in = st.text_input("Contraseña del equipo", type="password", placeholder="Introduce tu contraseña")
                 else:
