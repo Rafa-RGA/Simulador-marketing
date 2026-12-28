@@ -1054,6 +1054,7 @@ with st.sidebar:
         st.rerun()
     st.divider()
 
+if rol == "Profesor":
     st.title("👨‍🏫 Panel del Profesor")
     cfg = st.session_state.config
     total_rondas = cfg["total_rondas"]
