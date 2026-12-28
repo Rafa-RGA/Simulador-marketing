@@ -965,22 +965,57 @@ if rol == "Profesor":
 
     st.title("👨‍🏫 Panel del Profesor")
     cfg = st.session_state.config
-    finalizado = st.session_state.ronda_actual > cfg["total_rondas"]
     total_rondas = cfg["total_rondas"]
-    estado_txt = "🏁 **Finalizado**" if finalizado else f"Ronda **{st.session_state.ronda_actual}** de **{total_rondas}**"
-    st.write(f"**Estado actual:** {estado_txt}")
+    finalizado = st.session_state.ronda_actual > total_rondas
+    equipos_vals = list(st.session_state.equipos.values())
+    total_eq = len(equipos_vals)
+    listos_setup = sum(1 for e in equipos_vals if e["setup_ok"])
+    enviados_ronda = (
+        sum(1 for e in equipos_vals if e["enviado_en_ronda"] == st.session_state.ronda_actual)
+        if st.session_state.ronda_actual > 0
+        else 0
+    )
 
-    with st.expander("⚙️ Configurar / Reiniciar nueva partida"):
-        n_eq = st.number_input("Número de equipos", 2, 20, cfg["num_equipos"])
-        n_ron = st.number_input("Número de rondas", 5, 10, cfg["total_rondas"])
-        if st.button("Reiniciar partida completa"):
-            init_state(int(n_eq), int(n_ron))
-            guardar_estado_db()
-            st.success("Partida reiniciada.")
-            st.rerun()
+    # Tarjetas KPI rápidas del estado de la clase
+    kp1, kp2, kp3, kp4 = st.columns(4)
+    kp1.metric("Estado de la partida", "Finalizada" if finalizado else f"Ronda {st.session_state.ronda_actual} / {total_rondas}")
+    kp2.metric("Equipos con setup", f"{listos_setup} / {total_eq}")
+    kp3.metric("Entregas en esta ronda", f"{enviados_ronda} / {listos_setup}" if st.session_state.ronda_actual > 0 else "Ronda 0")
+    kp4.metric("En números rojos", sum(1 for e in equipos_vals if e["fondos"] < 0))
+
+    # Control principal de avance de ronda (bien separado del reinicio)
+    with st.container(border=True):
+        ca1, ca2 = st.columns([2, 1])
+        with ca1:
+            if st.session_state.ronda_actual == 0:
+                st.markdown("#### ▶️ Ronda 0: Selección ciega en curso")
+                st.caption("Cuando los equipos hayan completado su configuración inicial, inicia la Ronda 1.")
+            elif not finalizado:
+                st.markdown(f"#### ⚡ Gestión de la Ronda {st.session_state.ronda_actual}")
+                st.caption(f"Han entregado **{enviados_ronda}** de **{listos_setup}** equipos configurados.")
+            else:
+                st.markdown("#### 🏁 Partida finalizada")
+                st.caption("Revisa la clasificación y el podio final más abajo.")
+        with ca2:
+            if st.session_state.ronda_actual == 0:
+                if st.button("▶️ Iniciar Ronda 1", type="primary", use_container_width=True):
+                    cargar_estado_db()
+                    st.session_state.ronda_actual = 1
+                    guardar_estado_db()
+                    st.rerun()
+            elif not finalizado:
+                if st.button(f"⚡ Calcular Ronda {st.session_state.ronda_actual}", type="primary", use_container_width=True):
+                    cargar_estado_db()
+                    ok, msg = calcular_ronda()
+                    if ok:
+                        guardar_estado_db()
+                        st.success(msg)
+                        st.rerun()
+                    else:
+                        st.warning(msg)
 
     filas = []
-    for eq in st.session_state.equipos.values():
+    for eq in equipos_vals:
         filas.append({
             "Equipo / Marca": nombre_visible_equipo(eq),
             "Contraseña": eq["password"],
@@ -993,38 +1028,45 @@ if rol == "Profesor":
             "Fondos (€)": round(eq["fondos"], 2),
             "Reputación": round(eq["reputacion"], 1),
         })
-    st.subheader("Estado de los equipos")
-    st.dataframe(pd.DataFrame(filas), use_container_width=True, hide_index=True)
 
-    if st.session_state.ronda_actual == 0:
-        if st.button("▶️ Iniciar Ronda 1 (cerrar selección ciega)", type="primary"):
-            cargar_estado_db()
-            st.session_state.ronda_actual = 1
-            guardar_estado_db()
-            st.rerun()
-    elif not finalizado:
-        if st.button(f"⚡ Calcular resultados de la Ronda {st.session_state.ronda_actual}", type="primary"):
-            cargar_estado_db()
-            ok, msg = calcular_ronda()
-            if ok:
-                guardar_estado_db()
-                st.success(msg)
-                st.rerun()
-            else:
-                st.warning(msg)
-    else:
-        st.success("🏁 La partida ha finalizado. Revisa el podio abajo.")
+    with st.container(border=True):
+        st.markdown("#### 📋 Estado de los equipos")
+        st.dataframe(pd.DataFrame(filas), use_container_width=True, hide_index=True)
 
     if st.session_state.historial_global:
         st.divider()
-        st.subheader("🏆 Clasificación y Podio")
-        ranking = mostrar_podio(pd.DataFrame(st.session_state.historial_global))
+        with st.container(border=True):
+            st.markdown("#### 🏆 Clasificación y Podio")
+            ranking = mostrar_podio(pd.DataFrame(st.session_state.historial_global))
+
         c1, c2 = st.columns(2)
         with c1:
-            st.plotly_chart(px.bar(ranking, x="Equipo", y="Beneficio acumulado (€)", color="Equipo", title="Beneficio acumulado (€)"), use_container_width=True)
+            with st.container(border=True):
+                fig_ben = px.bar(
+                    ranking, x="Equipo", y="Beneficio acumulado (€)",
+                    color="Equipo", color_discrete_sequence=PALETA_GRAFICOS,
+                )
+                fig_ben.update_traces(marker_line_width=0)
+                st.plotly_chart(estilizar_grafico(fig_ben, "💰 Beneficio acumulado (€)"), use_container_width=True)
         with c2:
-            st.plotly_chart(px.pie(ranking, names="Equipo", values="Cuota gral. (%)", title="Cuota de mercado general (%)"), use_container_width=True)
+            with st.container(border=True):
+                fig_cuota_g = px.pie(
+                    ranking, names="Equipo", values="Cuota gral. (%)",
+                    color_discrete_sequence=PALETA_GRAFICOS, hole=0.45,
+                )
+                st.plotly_chart(estilizar_grafico(fig_cuota_g, "📊 Cuota de mercado general (%)"), use_container_width=True)
 
+    st.divider()
+    with st.expander("⚙️ Zona de administración: Configurar / Reiniciar nueva partida"):
+        st.warning("Reiniciar la partida borrará todos los resultados y configuraciones actuales de Supabase.")
+        c_cfg1, c_cfg2 = st.columns(2)
+        n_eq = c_cfg1.number_input("Número de equipos", 2, 20, cfg["num_equipos"])
+        n_ron = c_cfg2.number_input("Número de rondas", 5, 10, cfg["total_rondas"])
+        if st.button("🗑️ Reiniciar partida completa"):
+            init_state(int(n_eq), int(n_ron))
+            guardar_estado_db()
+            st.success("Partida reiniciada.")
+            st.rerun()
 else:
     opciones_eq = list(st.session_state.equipos.keys())
     id_eq = st.sidebar.selectbox(
