@@ -1187,7 +1187,7 @@ else:
             dossier = st.file_uploader("Dossier de branding (PDF) — ajusta tu reputación inicial", type=["pdf"])
             logo = st.file_uploader("Logo de la marca (JPG/PNG)", type=["jpg", "jpeg", "png"])
             img_prod = st.file_uploader("Imagen de muestra del producto", type=["jpg", "jpeg", "png"])
-st.divider()
+            st.divider()
             st.markdown("#### 🔒 Seguridad: cambia tu contraseña inicial")
             st.caption("Por seguridad, debes asignar una contraseña nueva distinta a la que te dio el profesor.")
             c_pw1, c_pw2 = st.columns(2)
