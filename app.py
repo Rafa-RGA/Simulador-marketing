@@ -11,6 +11,79 @@ from googleapiclient.http import MediaIoBaseUpload
 from supabase import create_client, Client
 
 st.set_page_config(page_title="Simulador de Estrategia de Marketing", page_icon="🚀", layout="wide")
+st.markdown("""
+<style>
+    /* Importar tipografía limpia (Inter) */
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+    html, body, [class*="css"] {
+        font-family: 'Inter', sans-serif;
+    }
+
+    /* Reducir margen superior vacío */
+    .block-container {
+        padding-top: 2rem;
+        padding-bottom: 3rem;
+        max-width: 1200px;
+    }
+
+    /* Estilo de tarjeta para st.metric */
+    div[data-testid="stMetric"] {
+        background-color: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        border-radius: 12px;
+        padding: 16px 20px;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+        transition: transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    div[data-testid="stMetric"]:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+    }
+    div[data-testid="stMetricLabel"] {
+        font-size: 0.85rem;
+        font-weight: 500;
+        color: #64748B;
+    }
+    div[data-testid="stMetricValue"] {
+        font-size: 1.65rem;
+        font-weight: 700;
+        color: #0F172A;
+    }
+
+    /* Botones más modernos */
+    div.stButton > button {
+        border-radius: 8px;
+        font-weight: 600;
+        padding: 0.5rem 1.2rem;
+        transition: all 0.15s ease;
+    }
+    div.stButton > button[kind="primary"] {
+        box-shadow: 0 2px 4px rgba(79, 70, 229, 0.25);
+    }
+
+    /* Pestañas (st.tabs) más limpias */
+    button[data-baseweb="tab"] {
+        font-weight: 600;
+        color: #64748B;
+        padding-bottom: 10px;
+    }
+    button[data-baseweb="tab"][aria-selected="true"] {
+        color: #4F46E5;
+    }
+
+    /* Contenedores con borde (st.container(border=True)) */
+    div[data-testid="stVerticalBlockBorderWrapper"] {
+        background-color: #FFFFFF;
+        border-radius: 12px;
+        border: 1px solid #E2E8F0;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+
+    /* Ocultar menú de Streamlit y footer por defecto */
+    #MainMenu {visibility: hidden;}
+    footer {visibility: hidden;}
+</style>
+""", unsafe_allow_html=True)
 
 # ==========================================================
 # CONEXIÓN A SUPABASE (1 fila por equipo + fila "meta")
