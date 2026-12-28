@@ -1,9 +1,13 @@
+import io
 import json
 import random
 import streamlit as st
 import pandas as pd
 import plotly.express as px
 from google import genai
+from google.oauth2 import service_account
+from googleapiclient.discovery import build
+from googleapiclient.http import MediaIoBaseUpload
 from supabase import create_client, Client
 
 st.set_page_config(page_title="Simulador de Estrategia de Marketing", page_icon="🚀", layout="wide")
@@ -63,6 +67,48 @@ def guardar_estado_db():
     for eq_id, eq_data in st.session_state.equipos.items():
         filas.append({"id": eq_id, "data": eq_data})
     sb.table("estado_partida").upsert(filas).execute()
+
+
+# ==========================================================
+# CONEXIÓN A GOOGLE DRIVE (subida de PDFs, imágenes y vídeos)
+# ==========================================================
+GDRIVE_SCOPES = ["https://www.googleapis.com/auth/drive"]
+
+
+@st.cache_resource
+def get_gdrive_service():
+    creds = service_account.Credentials.from_service_account_info(
+        dict(st.secrets["gdrive_service_account"]),
+        scopes=GDRIVE_SCOPES,
+    )
+    return build("drive", "v3", credentials=creds)
+
+
+def subir_a_drive(uploaded_file, prefijo: str = ""):
+    """Sube un archivo de Streamlit a la carpeta configurada en Google Drive y devuelve su enlace."""
+    if uploaded_file is None:
+        return None
+    try:
+        service = get_gdrive_service()
+        folder_id = st.secrets["GDRIVE_FOLDER_ID"]
+        nombre_archivo = f"{prefijo}_{uploaded_file.name}" if prefijo else uploaded_file.name
+        mime_type = uploaded_file.type or "application/octet-stream"
+        media = MediaIoBaseUpload(
+            io.BytesIO(uploaded_file.getvalue()),
+            mimetype=mime_type,
+            resumable=False,
+        )
+        metadata = {"name": nombre_archivo, "parents": [folder_id]}
+        archivo = service.files().create(
+            body=metadata,
+            media_body=media,
+            fields="id, name, webViewLink",
+            supportsAllDrives=True,
+        ).execute()
+        return archivo.get("webViewLink") or f"https://drive.google.com/file/d/{archivo.get('id')}/view"
+    except Exception as e:
+        st.error(f"Error al subir '{uploaded_file.name}' a Google Drive: {e}")
+        return None
 
 
 # ==========================================================
@@ -899,18 +945,23 @@ else:
                 if not marca.strip():
                     st.warning("Introduce el nombre de tu marca / equipo.")
                 else:
+                    with st.spinner("Subiendo archivos a Google Drive..."):
+                        url_dossier = subir_a_drive(dossier, f"{eq['id']}_R0_dossier")
+                        url_logo = subir_a_drive(logo, f"{eq['id']}_R0_logo")
+                        url_img_prod = subir_a_drive(img_prod, f"{eq['id']}_R0_producto")
+
                     eq["marca"] = marca.strip()
                     eq["producto_base"] = prod_sel
                     eq["productos_data"][prod_sel] = nuevo_estado_producto()
                     eq["poder_obj"] = poder
-                    eq["archivos"]["dossier"] = dossier.name if dossier else None
-                    eq["archivos"]["logo"] = logo.name if logo else None
-                    eq["archivos"]["imagen_prod"] = img_prod.name if img_prod else None
+                    eq["archivos"]["dossier"] = url_dossier
+                    eq["archivos"]["logo"] = url_logo
+                    eq["archivos"]["imagen_prod"] = url_img_prod
                     eq["reputacion"] = 55.0 if dossier is not None else 45.0
                     eq["dossier_score"] = 1.05 if dossier is not None else 0.95
                     eq["setup_ok"] = True
                     guardar_equipo_db(eq["id"])
-                    st.success("¡Configuración guardada! Espera a que el profesor inicie la Ronda 1.")
+                    st.success("¡Configuración guardada y archivos subidos a Drive! Espera a que el profesor inicie la Ronda 1.")
                     st.rerun()
         st.stop()
 
@@ -994,6 +1045,7 @@ else:
                             mejorar_tienda[via] = False
 
             decisiones_prods = {}
+            archivos_creativos_objs = {}
             tot_fab_all, tot_fdist_all, tot_mkt_all, tot_inv_p_all = 0.0, 0.0, 0.0, 0.0
             faltan_creativos = []
             exceso_organicos = []
@@ -1084,6 +1136,8 @@ else:
                             archivo_creativo = st.file_uploader("Creativo RRSS (imagen o vídeo máx. 20 seg)", type=["jpg", "jpeg", "png", "mp4", "mov", "webm"], key=f"fl_{id_eq}_{p_name}")
                             if not copy_rrss.strip() or archivo_creativo is None:
                                 faltan_creativos.append(p_name)
+                            else:
+                                archivos_creativos_objs[p_name] = archivo_creativo
 
                         inv_p = (
                             (COSTE_FABRICA_PROPIA if prov_sel.startswith("Fábrica propia") and not p_state["fabrica_propia"] else 0.0)
@@ -1103,7 +1157,7 @@ else:
                             "precio": precio,
                             "canales_detalle": canales_detalle,
                             "copy_rrss": copy_rrss,
-                            "archivo_creativo": archivo_creativo.name if archivo_creativo else None,
+                            "archivo_creativo": None,
                         }
 
             inv_gen_est = (
@@ -1132,6 +1186,19 @@ else:
                 elif faltan_creativos:
                     st.warning(f"Falta el copy o el creativo de RRSS en: {', '.join(faltan_creativos)}.")
                 else:
+                    with st.spinner("Subiendo archivos a Google Drive y guardando decisiones..."):
+                        url_reb = (
+                            subir_a_drive(nuevo_dossier_reb, f"{eq['id']}_R{st.session_state.ronda_actual}_rebranding")
+                            if (rebranding_check and nuevo_dossier_reb is not None)
+                            else None
+                        )
+                        for p_name, f_obj in archivos_creativos_objs.items():
+                            slug_p = p_name.replace(" ", "_")
+                            decisiones_prods[p_name]["archivo_creativo"] = subir_a_drive(
+                                f_obj,
+                                f"{eq['id']}_R{st.session_state.ronda_actual}_{slug_p}",
+                            )
+
                     eq["decision_actual"] = {
                         "general": {
                             "nuevo_producto": None if nuevo_prod == "Ninguno" else nuevo_prod,
@@ -1139,13 +1206,13 @@ else:
                             "mejorar_tienda": mejorar_tienda,
                             "rebranding_aplicado": rebranding_check,
                             "nuevo_poder_rebranding": nuevo_poder_reb,
-                            "nuevo_dossier": nuevo_dossier_reb.name if nuevo_dossier_reb else None,
+                            "nuevo_dossier": url_reb,
                         },
                         "productos": decisiones_prods,
                     }
                     eq["enviado_en_ronda"] = st.session_state.ronda_actual
                     guardar_equipo_db(eq["id"])
-                    st.success("✅ Decisiones enviadas correctamente.")
+                    st.success("✅ Decisiones enviadas y archivos subidos a Google Drive.")
                     st.rerun()
 
     # ==========================================================
