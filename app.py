@@ -130,6 +130,23 @@ st.markdown("""
     /* Ocultar menú de Streamlit y footer por defecto */
     #MainMenu {visibility: hidden;}
     footer {visibility: hidden;}
+    /* Nivel 1: Navegación principal más evidente */
+    div[data-testid="stButton"] > button {
+        min-height: 2.95rem;
+        font-size: 0.96rem;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+    }
+
+    /* Separar visualmente las barras de navegación */
+    .nav-label {
+        font-size: 0.72rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: #64748B;
+        margin-bottom: 0.35rem;
+    }
 </style>
 """, unsafe_allow_html=True)
 
@@ -1137,60 +1154,179 @@ else:
         st.stop()
 
     # ==========================================================
-    # 2 PANTALLAS PRINCIPALES
+    # 2 PANTALLAS PRINCIPALES (Navegación en 3 niveles con botones)
     # ==========================================================
-    tab_decisiones, tab_resultados = st.tabs(["🧭 Toma de decisiones", "📊 Análisis de resultados"])
+    ronda_act = st.session_state.ronda_actual
+    clave_vista = f"vista_alumno_{id_eq}"
+    clave_paso = f"paso_dec_{id_eq}"
+    clave_prod = f"prod_activo_{id_eq}"
+    clave_draft = f"draft_{id_eq}_R{ronda_act}"
 
-    with tab_decisiones:
+    if clave_vista not in st.session_state:
+        st.session_state[clave_vista] = "decisiones"
+    if clave_paso not in st.session_state:
+        st.session_state[clave_paso] = "general"
+
+    prods_cat = catalogo_equipo(eq)
+    if clave_prod not in st.session_state or st.session_state[clave_prod] not in prods_cat:
+        st.session_state[clave_prod] = prods_cat[0]
+
+    # Borrador persistente en sesión para no perder selecciones al cambiar de botón
+    if clave_draft not in st.session_state:
+        st.session_state[clave_draft] = {
+            "nuevo_prod": "Ninguno",
+            "rebranding_check": False,
+            "nuevo_poder_reb": eq["poder_obj"],
+            "nuevo_dossier_reb": None,
+            "mejorar_web": False,
+            "mejorar_tienda": {via: False for via in ["Atención al cliente", "Tamaño", "Diseño"]},
+            "productos": {},
+        }
+    draft = st.session_state[clave_draft]
+
+    # Asegurar que cada producto del catálogo tiene estructura en el borrador
+    for p_name in prods_cat:
+        if p_name not in draft["productos"]:
+            p_info = PRODUCTOS[p_name]
+            p_state = eq["productos_data"][p_name]
+            def_uds = int(p_state["prevision_demanda"] or p_info["demanda_base"])
+            prov_def = (
+                f"Fábrica propia (inversión {COSTE_FABRICA_PROPIA:,.0f} €)"
+                if p_state["fabrica_propia"]
+                else "Proveedor coste medio (inicial)"
+            )
+            c_unit_fab_def = p_info["coste_base"] * PROVEEDORES[prov_def]["mult_coste"]
+            transp_def = list(TRANSPORTISTAS.keys())[1]
+            c_unit_log_def = TRANSPORTISTAS[transp_def]["coste_unit"]
+            draft["productos"][p_name] = {
+                "uds_producir": def_uds,
+                "prov_sel": "Fábrica propia (ya instalada)" if p_state["fabrica_propia"] else prov_def,
+                "mejorar_producto": False,
+                "transp_sel": transp_def,
+                "med_sel": list(MEDIOS_DIST.keys())[0],
+                "precio": round((c_unit_fab_def + c_unit_log_def) * 2.2, 2),
+                "canales_por_cat": {cat: [] for cat in CANALES_MKT.keys()},
+                "intensidades": {},
+                "copy_rrss": "",
+                "archivo_creativo": None,
+            }
+
+    # --- NIVEL 1: PANEL PRINCIPAL (muy evidente respecto a las métricas) ---
+    with st.container(border=True):
+        st.markdown('<div class="nav-label">Nivel 1 · Navegación principal</div>', unsafe_allow_html=True)
+        nav_1, nav_2 = st.columns(2)
+        with nav_1:
+            es_dec = st.session_state[clave_vista] == "decisiones"
+            if st.button(
+                "🧭  TOMA DE DECISIONES",
+                type="primary" if es_dec else "secondary",
+                use_container_width=True,
+                key=f"btn_nav_dec_{id_eq}",
+            ):
+                st.session_state[clave_vista] = "decisiones"
+                st.rerun()
+        with nav_2:
+            es_res = st.session_state[clave_vista] == "resultados"
+            if st.button(
+                "📊  ANÁLISIS DE RESULTADOS",
+                type="primary" if es_res else "secondary",
+                use_container_width=True,
+                key=f"btn_nav_res_{id_eq}",
+            ):
+                st.session_state[clave_vista] = "resultados"
+                st.rerun()
+
+    st.write("")
+
+    if st.session_state[clave_vista] == "decisiones":
         if finalizado:
-            st.success("🏁 **Partida finalizada.** Consulta el podio y tus resultados en la pestaña **Análisis de resultados**.")
+            st.success("🏁 **Partida finalizada.** Consulta el podio y tus resultados en **ANÁLISIS DE RESULTADOS**.")
         else:
-            if eq["enviado_en_ronda"] == st.session_state.ronda_actual:
+            if eq["enviado_en_ronda"] == ronda_act:
                 st.success("✅ Decisiones enviadas para esta ronda. Puedes modificarlas hasta que el profesor la cierre.")
             if eq["cuotas_prestamo_pendientes"] > 0:
                 st.warning(f"🏦 Tienes un préstamo activo: se descontará una cuota de **{CUOTA_PRESTAMO:,.0f} €** al cierre de esta ronda ({eq['cuotas_prestamo_pendientes']} cuota(s) restante(s)).")
 
-            # Placeholder superior para pintar el presupuesto en tiempo real una vez leídos los inputs
+            # Placeholder para la barra de presupuesto en vivo (se calcula tras leer el borrador)
             resumen_top_placeholder = st.empty()
 
-            sub_general, sub_mix, sub_envio = st.tabs([
-                "1️⃣ Estrategia General",
-                "2️⃣ Marketing Mix por Producto",
-                "3️⃣ Resumen y Envío",
-            ])
+            # --- NIVEL 2: PASOS DE LA DECISIÓN ---
+            with st.container(border=True):
+                st.markdown('<div class="nav-label">Nivel 2 · Pasos de decisión</div>', unsafe_allow_html=True)
+                p1, p2, p3 = st.columns(3)
+                pasos_def = [
+                    ("general", "1️⃣ Estrategia General"),
+                    ("mix", "2️⃣ Marketing Mix"),
+                    ("envio", "3️⃣ Resumen y Envío"),
+                ]
+                for col_p, (p_key, p_lbl) in zip([p1, p2, p3], pasos_def):
+                    with col_p:
+                        activo_p = st.session_state[clave_paso] == p_key
+                        if st.button(
+                            p_lbl,
+                            type="primary" if activo_p else "secondary",
+                            use_container_width=True,
+                            key=f"btn_paso_{id_eq}_{p_key}",
+                        ):
+                            st.session_state[clave_paso] = p_key
+                            st.rerun()
 
-            with sub_general:
+            paso_actual = st.session_state[clave_paso]
+
+            # ======================================================
+            # PASO 1: ESTRATEGIA GENERAL
+            # ======================================================
+            if paso_actual == "general":
                 c_g1, c_g2 = st.columns(2)
                 with c_g1:
                     with st.container(border=True):
                         st.markdown("#### 💡 Innovación (Nuevo Producto)")
-                        disponibles_innov = [p for p in PRODUCTOS.keys() if p not in catalogo_equipo(eq)]
-                        nuevo_prod = "Ninguno"
+                        disponibles_innov = [p for p in PRODUCTOS.keys() if p not in prods_cat]
                         if disponibles_innov:
-                            nuevo_prod = st.selectbox(
+                            opc_innov = ["Ninguno"] + disponibles_innov
+                            idx_innov = opc_innov.index(draft["nuevo_prod"]) if draft["nuevo_prod"] in opc_innov else 0
+                            draft["nuevo_prod"] = st.selectbox(
                                 f"Lanzar nuevo producto (+{COSTE_INNOVACION_PRODUCTO:,.0f} € — gestionable desde la próxima ronda)",
-                                ["Ninguno"] + disponibles_innov,
+                                opc_innov,
+                                index=idx_innov,
                                 key=f"innov_{id_eq}",
                             )
                         else:
+                            draft["nuevo_prod"] = "Ninguno"
                             st.caption("Ya tienes todos los productos del mercado.")
 
                     with st.container(border=True):
                         st.markdown("#### 🔄 Rebranding")
-                        rebranding_check = False
-                        nuevo_poder_reb = eq["poder_obj"]
-                        nuevo_dossier_reb = None
-                        if st.session_state.ronda_actual >= RONDA_MIN_REBRANDING:
-                            rebranding_check = st.checkbox(f"Realizar Rebranding ({COSTE_REBRANDING:,.0f} € — requiere nuevo dossier)", key=f"reb_{id_eq}")
-                            if rebranding_check:
-                                nuevo_poder_reb = st.selectbox("Nuevo perfil socioeconómico objetivo", PODERES, index=PODERES.index(eq["poder_obj"]), key=f"reb_pod_{id_eq}")
-                                nuevo_dossier_reb = st.file_uploader("Nuevo dossier de branding (PDF obligatorio)", type=["pdf"], key=f"reb_pdf_{id_eq}")
+                        if ronda_act >= RONDA_MIN_REBRANDING:
+                            draft["rebranding_check"] = st.checkbox(
+                                f"Realizar Rebranding ({COSTE_REBRANDING:,.0f} € — requiere nuevo dossier)",
+                                value=draft["rebranding_check"],
+                                key=f"reb_{id_eq}",
+                            )
+                            if draft["rebranding_check"]:
+                                idx_pod = PODERES.index(draft["nuevo_poder_reb"]) if draft["nuevo_poder_reb"] in PODERES else 2
+                                draft["nuevo_poder_reb"] = st.selectbox(
+                                    "Nuevo perfil socioeconómico objetivo",
+                                    PODERES,
+                                    index=idx_pod,
+                                    key=f"reb_pod_{id_eq}",
+                                )
+                                up_reb = st.file_uploader(
+                                    "Nuevo dossier de branding (PDF obligatorio)",
+                                    type=["pdf"],
+                                    key=f"reb_pdf_{id_eq}",
+                                )
+                                if up_reb is not None:
+                                    draft["nuevo_dossier_reb"] = up_reb
+                                elif draft["nuevo_dossier_reb"] is not None:
+                                    st.caption(f"📎 Dossier cargado: **{draft['nuevo_dossier_reb'].name}**")
                         else:
+                            draft["rebranding_check"] = False
                             st.caption(f"Disponible a partir de la Ronda {RONDA_MIN_REBRANDING} ({COSTE_REBRANDING:,.0f} €).")
 
                     with st.container(border=True):
                         st.markdown("#### 🏦 Préstamo bancario")
-                        puede_prestamo = (st.session_state.ronda_actual - eq["ultima_ronda_prestamo"]) >= 2
+                        puede_prestamo = (ronda_act - eq["ultima_ronda_prestamo"]) >= 2
                         if puede_prestamo:
                             st.caption(f"Importe: **{IMPORTE_PRESTAMO:,.0f} €** · Devolución en 2 cuotas de **{CUOTA_PRESTAMO:,.0f} €**.")
                             if st.button(f"Pedir préstamo de {IMPORTE_PRESTAMO:,.0f} €", use_container_width=True):
@@ -1201,170 +1337,242 @@ else:
                 with c_g2:
                     with st.container(border=True):
                         st.markdown("#### 🏗️ Mejoras de Activos")
-                        mejorar_web = False
                         if eq["web_nivel"] < 3:
                             sig_w = eq["web_nivel"] + 1
                             label_w = f"🌐 Crear Página Web (Nivel 1) — {COSTE_WEB[sig_w]:,.0f} €" if eq["web_nivel"] == 0 else f"🌐 Mejorar Página Web a Nivel {sig_w} — {COSTE_WEB[sig_w]:,.0f} €"
-                            mejorar_web = st.checkbox(label_w, key=f"web_{id_eq}")
+                            draft["mejorar_web"] = st.checkbox(label_w, value=draft["mejorar_web"], key=f"web_{id_eq}")
                         else:
+                            draft["mejorar_web"] = False
                             st.caption("🌐 Página Web al máximo (Nivel 3).")
 
                         st.divider()
-                        mejorar_tienda = {}
                         st.markdown("**🏪 Tienda propia (3 vías, máx. Nivel 3):**")
                         for via in ["Atención al cliente", "Tamaño", "Diseño"]:
                             niv = eq["tienda"][via]
                             if niv < 3:
                                 sig_t = niv + 1
-                                mejorar_tienda[via] = st.checkbox(
+                                draft["mejorar_tienda"][via] = st.checkbox(
                                     f"{via}: Niv. {niv} → Niv. {sig_t} ({COSTE_TIENDA_VIA[sig_t]:,.0f} €)",
+                                    value=draft["mejorar_tienda"].get(via, False),
                                     key=f"tienda_{id_eq}_{via}",
                                 )
                             else:
                                 st.caption(f"{via}: Nivel 3 (máximo).")
-                                mejorar_tienda[via] = False
+                                draft["mejorar_tienda"][via] = False
 
+            # ======================================================
+            # PASO 2: MARKETING MIX (CON NIVEL 3 DE BOTONES POR PRODUCTO)
+            # ======================================================
+            elif paso_actual == "mix":
+                with st.container(border=True):
+                    st.markdown('<div class="nav-label">Nivel 3 · Selecciona el producto</div>', unsafe_allow_html=True)
+                    cols_prod = st.columns(len(prods_cat))
+                    for col_pr, p_item in zip(cols_prod, prods_cat):
+                        with col_pr:
+                            es_activo_pr = st.session_state[clave_prod] == p_item
+                            if st.button(
+                                f"📦 {p_item}",
+                                type="primary" if es_activo_pr else "secondary",
+                                use_container_width=True,
+                                key=f"btn_prod_{id_eq}_{p_item}",
+                            ):
+                                st.session_state[clave_prod] = p_item
+                                st.rerun()
+
+                p_name = st.session_state[clave_prod]
+                p_info = PRODUCTOS[p_name]
+                p_state = eq["productos_data"][p_name]
+                pd_cur = draft["productos"][p_name]
+
+                if p_state["prevision_demanda"]:
+                    st.info(f"🔮 **Estimación de demanda ({p_name}):** ~**{p_state['prevision_demanda']} uds** | Stock actual: **{p_state['stock']} uds** | Nivel: **{p_state['nivel']}/3**")
+                else:
+                    st.info(f"🔮 **Demanda base ({p_name}):** ~**{p_info['demanda_base']} uds/ronda** | Stock actual: **{p_state['stock']} uds** | Nivel: **{p_state['nivel']}/3**")
+
+                cm1, cm2 = st.columns(2)
+                with cm1:
+                    with st.container(border=True):
+                        st.markdown("#### 🏭 Producción, Logística y Precio")
+                        pd_cur["uds_producir"] = st.number_input(
+                            "Unidades a producir esta ronda",
+                            min_value=0, max_value=10000,
+                            value=int(pd_cur["uds_producir"]), step=10,
+                            key=f"uds_{id_eq}_{p_name}",
+                        )
+                        opciones_prov = ["Fábrica propia (ya instalada)"] if p_state["fabrica_propia"] else list(PROVEEDORES.keys())
+                        idx_prov = opciones_prov.index(pd_cur["prov_sel"]) if pd_cur["prov_sel"] in opciones_prov else 0
+                        pd_cur["prov_sel"] = st.selectbox("Proveedor / Fabricación", opciones_prov, index=idx_prov, key=f"prov_{id_eq}_{p_name}")
+                        prov_key = f"Fábrica propia (inversión {COSTE_FABRICA_PROPIA:,.0f} €)" if pd_cur["prov_sel"].startswith("Fábrica propia") else pd_cur["prov_sel"]
+                        coste_unit_fab = p_info["coste_base"] * PROVEEDORES[prov_key]["mult_coste"]
+                        coste_fab_total = pd_cur["uds_producir"] * coste_unit_fab
+
+                        if p_state["nivel"] < 3:
+                            sig_p = p_state["nivel"] + 1
+                            pd_cur["mejorar_producto"] = st.checkbox(
+                                f"⭐ Mejorar producto: Niv. {p_state['nivel']} → Niv. {sig_p} ({COSTE_PROD_MEJORA[sig_p]:,.0f} €)",
+                                value=pd_cur["mejorar_producto"],
+                                key=f"mej_{id_eq}_{p_name}",
+                            )
+                        else:
+                            pd_cur["mejorar_producto"] = False
+                            st.caption("⭐ Producto al máximo (Nivel 3).")
+
+                        st.divider()
+                        opc_tr = list(TRANSPORTISTAS.keys())
+                        idx_tr = opc_tr.index(pd_cur["transp_sel"]) if pd_cur["transp_sel"] in opc_tr else 1
+                        pd_cur["transp_sel"] = st.selectbox("Transportista", opc_tr, index=idx_tr, key=f"tr_{id_eq}_{p_name}")
+
+                        opc_md = list(MEDIOS_DIST.keys())
+                        idx_md = opc_md.index(pd_cur["med_sel"]) if pd_cur["med_sel"] in opc_md else 0
+                        pd_cur["med_sel"] = st.selectbox("Medio de distribución", opc_md, index=idx_md, key=f"md_{id_eq}_{p_name}")
+
+                        coste_unit_log = TRANSPORTISTAS[pd_cur["transp_sel"]]["coste_unit"]
+                        coste_fijo_dist = TRANSPORTISTAS[pd_cur["transp_sel"]]["coste_fijo"] + MEDIOS_DIST[pd_cur["med_sel"]]["coste_fijo"]
+
+                        pd_cur["precio"] = st.number_input(
+                            "Precio de venta unitario (€)",
+                            min_value=1.0, max_value=500.0,
+                            value=float(pd_cur["precio"]), step=1.0,
+                            key=f"pr_{id_eq}_{p_name}",
+                        )
+                        coste_unit_total = coste_unit_fab + coste_unit_log
+                        margen_unit = pd_cur["precio"] - coste_unit_total
+                        margen_pct = (margen_unit / pd_cur["precio"] * 100) if pd_cur["precio"] > 0 else 0.0
+                        st.caption(
+                            f"Coste unit.: **{coste_unit_fab:.2f} € fab.** + **{coste_unit_log:.2f} € transp.** = **{coste_unit_total:.2f} €/ud**  \n"
+                            f"Margen bruto: **{margen_unit:+.2f} €/ud ({margen_pct:.1f}%)** · "
+                            f"Fab. total: **{coste_fab_total:,.2f} €** · Fijos dist.: **{coste_fijo_dist:,.0f} €**"
+                        )
+
+                with cm2:
+                    with st.container(border=True):
+                        st.markdown("#### 📣 Canales de Marketing")
+                        gasto_mkt_p = 0.0
+                        alcance_est_p = 0
+                        num_org_p = 0
+                        for cat, chs in CANALES_MKT.items():
+                            prev_sel = pd_cur["canales_por_cat"].get(cat, [])
+                            elegidos = st.multiselect(cat, list(chs.keys()), default=prev_sel, key=f"mkt_{id_eq}_{p_name}_{cat}")
+                            pd_cur["canales_por_cat"][cat] = elegidos
+                            if cat.startswith("Orgánico"):
+                                num_org_p += len(elegidos)
+                            for ch in elegidos:
+                                c_base = chs[ch]
+                                if c_base["coste"] > 0:
+                                    prev_int = pd_cur["intensidades"].get(ch, "Medio")
+                                    intens = st.select_slider(f"Intensidad — {ch}", options=INTENSIDADES, value=prev_int, key=f"int_{id_eq}_{p_name}_{ch}")
+                                    pd_cur["intensidades"][ch] = intens
+                                    mult = MULT_INTENSIDAD[intens]
+                                else:
+                                    intens = "Orgánico"
+                                    mult = {"coste": 0.0, "impacto": 1.0, "alcance": 1.0}
+                                coste_ch = round(c_base["coste"] * mult["coste"], 0)
+                                alc_ch = int(c_base["alcance_base"] * mult["alcance"])
+                                gasto_mkt_p += coste_ch
+                                alcance_est_p += alc_ch
+                                st.caption(f"↳ **{ch}** ({intens}): **{coste_ch:,.0f} €** | Alcance est.: ~**{alc_ch:,}**".replace(",", "."))
+
+                        if num_org_p > MAX_ORGANICOS_POR_RONDA:
+                            st.error(f"Máximo {MAX_ORGANICOS_POR_RONDA} canales orgánicos por producto.")
+
+                        st.caption(f"**Total marketing ({p_name}):** {gasto_mkt_p:,.0f} € · **Alcance est.:** ~{alcance_est_p:,}".replace(",", "."))
+
+                    with st.container(border=True):
+                        st.markdown("#### ✍️ Copy y Creativo RRSS")
+                        pd_cur["copy_rrss"] = st.text_area(
+                            "Copy / texto RRSS (evaluado por IA)",
+                            value=pd_cur["copy_rrss"],
+                            key=f"cp_{id_eq}_{p_name}",
+                        )
+                        up_creativo = st.file_uploader(
+                            "Creativo RRSS (imagen o vídeo máx. 20 seg)",
+                            type=["jpg", "jpeg", "png", "mp4", "mov", "webm"],
+                            key=f"fl_{id_eq}_{p_name}",
+                        )
+                        if up_creativo is not None:
+                            pd_cur["archivo_creativo"] = up_creativo
+                        elif pd_cur["archivo_creativo"] is not None:
+                            st.caption(f"📎 Archivo guardado en esta ronda: **{pd_cur['archivo_creativo'].name}**")
+
+            # ======================================================
+            # CÁLCULO GLOBAL DEL PRESUPUESTO A PARTIR DEL BORRADOR
+            # ======================================================
             decisiones_prods = {}
             archivos_creativos_objs = {}
             tot_fab_all, tot_fdist_all, tot_mkt_all, tot_inv_p_all = 0.0, 0.0, 0.0, 0.0
             faltan_creativos = []
             exceso_organicos = []
 
-            with sub_mix:
-                prods_cat = catalogo_equipo(eq)
-                tabs_prods = st.tabs([f"📦 {p}" for p in prods_cat])
+            for p_name in prods_cat:
+                p_info = PRODUCTOS[p_name]
+                p_state = eq["productos_data"][p_name]
+                pd_cur = draft["productos"][p_name]
+                prov_key = f"Fábrica propia (inversión {COSTE_FABRICA_PROPIA:,.0f} €)" if pd_cur["prov_sel"].startswith("Fábrica propia") else pd_cur["prov_sel"]
+                coste_unit_fab = p_info["coste_base"] * PROVEEDORES[prov_key]["mult_coste"]
+                coste_fab_total = pd_cur["uds_producir"] * coste_unit_fab
+                coste_fijo_dist = TRANSPORTISTAS[pd_cur["transp_sel"]]["coste_fijo"] + MEDIOS_DIST[pd_cur["med_sel"]]["coste_fijo"]
 
-                for tab_p, p_name in zip(tabs_prods, prods_cat):
-                    with tab_p:
-                        p_info = PRODUCTOS[p_name]
-                        p_state = eq["productos_data"][p_name]
-                        if p_state["prevision_demanda"]:
-                            st.info(f"🔮 **Estimación de demanda ({p_name}):** ~**{p_state['prevision_demanda']} uds** | Stock actual: **{p_state['stock']} uds** | Nivel: **{p_state['nivel']}/3**")
+                canales_detalle = {}
+                gasto_mkt = 0.0
+                num_org = 0
+                for cat, chs in CANALES_MKT.items():
+                    elegidos = pd_cur["canales_por_cat"].get(cat, [])
+                    if cat.startswith("Orgánico"):
+                        num_org += len(elegidos)
+                    for ch in elegidos:
+                        c_base = chs[ch]
+                        if c_base["coste"] > 0:
+                            intens = pd_cur["intensidades"].get(ch, "Medio")
+                            mult = MULT_INTENSIDAD[intens]
                         else:
-                            st.info(f"🔮 **Demanda base ({p_name}):** ~**{p_info['demanda_base']} uds/ronda** | Stock actual: **{p_state['stock']} uds** | Nivel: **{p_state['nivel']}/3**")
+                            intens = "Orgánico"
+                            mult = {"coste": 0.0, "impacto": 1.0, "alcance": 1.0}
+                        coste_ch = round(c_base["coste"] * mult["coste"], 0)
+                        imp_ch = c_base["impacto"] * mult["impacto"]
+                        alc_ch = int(c_base["alcance_base"] * mult["alcance"])
+                        gasto_mkt += coste_ch
+                        canales_detalle[ch] = {"coste": coste_ch, "impacto": imp_ch, "alcance": alc_ch, "dist_opt": c_base["dist_opt"], "intensidad": intens}
 
-                        cm1, cm2 = st.columns(2)
-                        with cm1:
-                            with st.container(border=True):
-                                st.markdown("#### 🏭 Producción, Logística y Precio")
-                                def_uds = p_state["prevision_demanda"] or p_info["demanda_base"]
-                                uds_producir = st.number_input(
-                                    "Unidades a producir esta ronda",
-                                    min_value=0, max_value=10000, value=int(def_uds), step=10,
-                                    key=f"uds_{id_eq}_{p_name}",
-                                )
-                                opciones_prov = ["Fábrica propia (ya instalada)"] if p_state["fabrica_propia"] else list(PROVEEDORES.keys())
-                                prov_sel = st.selectbox("Proveedor / Fabricación", opciones_prov, key=f"prov_{id_eq}_{p_name}")
-                                prov_key = f"Fábrica propia (inversión {COSTE_FABRICA_PROPIA:,.0f} €)" if prov_sel.startswith("Fábrica propia") else prov_sel
-                                coste_unit_fab = p_info["coste_base"] * PROVEEDORES[prov_key]["mult_coste"]
-                                coste_fab_total = uds_producir * coste_unit_fab
+                if num_org > MAX_ORGANICOS_POR_RONDA:
+                    exceso_organicos.append(p_name)
 
-                                mejorar_producto = False
-                                if p_state["nivel"] < 3:
-                                    sig_p = p_state["nivel"] + 1
-                                    mejorar_producto = st.checkbox(
-                                        f"⭐ Mejorar producto: Niv. {p_state['nivel']} → Niv. {sig_p} ({COSTE_PROD_MEJORA[sig_p]:,.0f} €)",
-                                        key=f"mej_{id_eq}_{p_name}",
-                                    )
-                                else:
-                                    st.caption("⭐ Producto al máximo (Nivel 3).")
+                if not pd_cur["copy_rrss"].strip() or pd_cur["archivo_creativo"] is None:
+                    faltan_creativos.append(p_name)
+                else:
+                    archivos_creativos_objs[p_name] = pd_cur["archivo_creativo"]
 
-                                st.divider()
-                                transp_sel = st.selectbox("Transportista", list(TRANSPORTISTAS.keys()), index=1, key=f"tr_{id_eq}_{p_name}")
-                                med_sel = st.selectbox("Medio de distribución", list(MEDIOS_DIST.keys()), key=f"md_{id_eq}_{p_name}")
-                                coste_unit_log = TRANSPORTISTAS[transp_sel]["coste_unit"]
-                                coste_fijo_dist = TRANSPORTISTAS[transp_sel]["coste_fijo"] + MEDIOS_DIST[med_sel]["coste_fijo"]
+                inv_p = (
+                    (COSTE_FABRICA_PROPIA if pd_cur["prov_sel"].startswith("Fábrica propia") and not p_state["fabrica_propia"] else 0.0)
+                    + (COSTE_PROD_MEJORA[p_state["nivel"] + 1] if pd_cur["mejorar_producto"] and p_state["nivel"] < 3 else 0.0)
+                )
+                tot_fab_all += coste_fab_total
+                tot_fdist_all += coste_fijo_dist
+                tot_mkt_all += gasto_mkt
+                tot_inv_p_all += inv_p
 
-                                precio = st.number_input(
-                                    "Precio de venta unitario (€)",
-                                    min_value=1.0, max_value=500.0,
-                                    value=round((coste_unit_fab + coste_unit_log) * 2.2, 2),
-                                    step=1.0, key=f"pr_{id_eq}_{p_name}",
-                                )
-                                coste_unit_total = coste_unit_fab + coste_unit_log
-                                margen_unit = precio - coste_unit_total
-                                margen_pct = (margen_unit / precio * 100) if precio > 0 else 0.0
-                                st.caption(
-                                    f"Coste unit.: **{coste_unit_fab:.2f} € fab.** + **{coste_unit_log:.2f} € transp.** = **{coste_unit_total:.2f} €/ud**  \n"
-                                    f"Margen bruto: **{margen_unit:+.2f} €/ud ({margen_pct:.1f}%)** · "
-                                    f"Fab. total: **{coste_fab_total:,.2f} €** · Fijos dist.: **{coste_fijo_dist:,.0f} €**"
-                                )
+                decisiones_prods[p_name] = {
+                    "proveedor": prov_key,
+                    "unidades_producir": int(pd_cur["uds_producir"]),
+                    "mejorar_producto": pd_cur["mejorar_producto"],
+                    "transportista": pd_cur["transp_sel"],
+                    "medio_dist": pd_cur["med_sel"],
+                    "precio": float(pd_cur["precio"]),
+                    "canales_detalle": canales_detalle,
+                    "copy_rrss": pd_cur["copy_rrss"],
+                    "archivo_creativo": None,
+                }
 
-                        with cm2:
-                            with st.container(border=True):
-                                st.markdown("#### 📣 Canales de Marketing")
-                                canales_detalle = {}
-                                gasto_mkt = 0.0
-                                alcance_total_est = 0
-                                num_org = 0
-                                for cat, chs in CANALES_MKT.items():
-                                    elegidos = st.multiselect(cat, list(chs.keys()), key=f"mkt_{id_eq}_{p_name}_{cat}")
-                                    if cat.startswith("Orgánico"):
-                                        num_org += len(elegidos)
-                                    for ch in elegidos:
-                                        c_base = chs[ch]
-                                        if c_base["coste"] > 0:
-                                            intens = st.select_slider(f"Intensidad — {ch}", options=INTENSIDADES, value="Medio", key=f"int_{id_eq}_{p_name}_{ch}")
-                                            mult = MULT_INTENSIDAD[intens]
-                                        else:
-                                            intens = "Orgánico"
-                                            mult = {"coste": 0.0, "impacto": 1.0, "alcance": 1.0}
-                                        coste_ch = round(c_base["coste"] * mult["coste"], 0)
-                                        imp_ch = c_base["impacto"] * mult["impacto"]
-                                        alc_ch = int(c_base["alcance_base"] * mult["alcance"])
-                                        gasto_mkt += coste_ch
-                                        alcance_total_est += alc_ch
-                                        canales_detalle[ch] = {"coste": coste_ch, "impacto": imp_ch, "alcance": alc_ch, "dist_opt": c_base["dist_opt"], "intensidad": intens}
-                                        st.caption(f"↳ **{ch}** ({intens}): **{coste_ch:,.0f} €** | Alcance est.: ~**{alc_ch:,}**".replace(",", "."))
-
-                                if num_org > MAX_ORGANICOS_POR_RONDA:
-                                    st.error(f"Máximo {MAX_ORGANICOS_POR_RONDA} canales orgánicos por producto.")
-                                    exceso_organicos.append(p_name)
-
-                                st.caption(f"**Total marketing ({p_name}):** {gasto_mkt:,.0f} € · **Alcance est.:** ~{alcance_total_est:,}".replace(",", "."))
-
-                            with st.container(border=True):
-                                st.markdown("#### ✍️ Copy y Creativo RRSS")
-                                copy_rrss = st.text_area("Copy / texto RRSS (evaluado por IA)", key=f"cp_{id_eq}_{p_name}")
-                                archivo_creativo = st.file_uploader("Creativo RRSS (imagen o vídeo máx. 20 seg)", type=["jpg", "jpeg", "png", "mp4", "mov", "webm"], key=f"fl_{id_eq}_{p_name}")
-                                if not copy_rrss.strip() or archivo_creativo is None:
-                                    faltan_creativos.append(p_name)
-                                else:
-                                    archivos_creativos_objs[p_name] = archivo_creativo
-
-                        inv_p = (
-                            (COSTE_FABRICA_PROPIA if prov_sel.startswith("Fábrica propia") and not p_state["fabrica_propia"] else 0.0)
-                            + (COSTE_PROD_MEJORA[p_state["nivel"] + 1] if mejorar_producto else 0.0)
-                        )
-                        tot_fab_all += coste_fab_total
-                        tot_fdist_all += coste_fijo_dist
-                        tot_mkt_all += gasto_mkt
-                        tot_inv_p_all += inv_p
-
-                        decisiones_prods[p_name] = {
-                            "proveedor": prov_key,
-                            "unidades_producir": int(uds_producir),
-                            "mejorar_producto": mejorar_producto,
-                            "transportista": transp_sel,
-                            "medio_dist": med_sel,
-                            "precio": precio,
-                            "canales_detalle": canales_detalle,
-                            "copy_rrss": copy_rrss,
-                            "archivo_creativo": None,
-                        }
-
-            # --- CÁLCULO FINAL DEL PRESUPUESTO ---
             inv_gen_est = (
-                (COSTE_WEB[eq["web_nivel"] + 1] if mejorar_web else 0.0)
-                + sum(COSTE_TIENDA_VIA[eq["tienda"][v] + 1] for v, ok in mejorar_tienda.items() if ok)
-                + (COSTE_INNOVACION_PRODUCTO if nuevo_prod != "Ninguno" else 0.0)
-                + (COSTE_REBRANDING if rebranding_check else 0.0)
+                (COSTE_WEB[eq["web_nivel"] + 1] if draft["mejorar_web"] and eq["web_nivel"] < 3 else 0.0)
+                + sum(COSTE_TIENDA_VIA[eq["tienda"][v] + 1] for v, ok in draft["mejorar_tienda"].items() if ok and eq["tienda"][v] < 3)
+                + (COSTE_INNOVACION_PRODUCTO if draft["nuevo_prod"] != "Ninguno" else 0.0)
+                + (COSTE_REBRANDING if draft["rebranding_check"] else 0.0)
             )
             total_comprometido = tot_fab_all + tot_fdist_all + tot_mkt_all + tot_inv_p_all + inv_gen_est
             restante = eq["fondos"] - total_comprometido
             uso_pct = min(1.0, max(0.0, total_comprometido / eq["fondos"])) if eq["fondos"] > 0 else 1.0
 
-            # --- PINTAR BARRA SUPERIOR DE PRESUPUESTO EN TIEMPO REAL ---
+            # --- PINTAR BARRA SUPERIOR DE PRESUPUESTO EN VIVO ---
             with resumen_top_placeholder.container():
                 r1, r2, r3, r4 = st.columns(4)
                 r1.metric("Fabricación (total)", f"{tot_fab_all:,.0f} €")
@@ -1380,8 +1588,10 @@ else:
                 if restante < 0:
                     st.error("Te has pasado de presupuesto. Reduce unidades, canales o mejoras antes de enviar.")
 
-            # --- PESTAÑA 3: RESUMEN Y ENVÍO ---
-            with sub_envio:
+            # ======================================================
+            # PASO 3: RESUMEN Y ENVÍO
+            # ======================================================
+            if paso_actual == "envio":
                 c_res1, c_res2 = st.columns([1.2, 1])
                 with c_res1:
                     with st.container(border=True):
@@ -1402,12 +1612,12 @@ else:
                         ok_presupuesto = restante >= 0
                         ok_organicos = not bool(exceso_organicos)
                         ok_creativos = not bool(faltan_creativos)
-                        ok_rebranding = (not rebranding_check) or (nuevo_dossier_reb is not None)
+                        ok_rebranding = (not draft["rebranding_check"]) or (draft["nuevo_dossier_reb"] is not None)
 
                         st.write(f"{'✅' if ok_presupuesto else '❌'} Presupuesto suficiente ({restante:,.2f} € restantes)")
                         st.write(f"{'✅' if ok_organicos else '❌'} Límite de canales orgánicos (máx. {MAX_ORGANICOS_POR_RONDA}/prod.)")
                         st.write(f"{'✅' if ok_creativos else '❌'} Copy y creativo subidos en todos los productos")
-                        if rebranding_check:
+                        if draft["rebranding_check"]:
                             st.write(f"{'✅' if ok_rebranding else '❌'} Dossier PDF de rebranding adjunto")
 
                         if not ok_creativos:
@@ -1416,44 +1626,44 @@ else:
                         bloqueado = (not ok_presupuesto) or (not ok_organicos)
                         st.divider()
                         if st.button("📤 Enviar decisiones de la ronda", type="primary", use_container_width=True, disabled=bloqueado):
-                            if rebranding_check and nuevo_dossier_reb is None:
+                            if draft["rebranding_check"] and draft["nuevo_dossier_reb"] is None:
                                 st.warning("Para aplicar el rebranding debes subir el nuevo dossier en PDF.")
                             elif faltan_creativos:
                                 st.warning(f"Falta el copy o el creativo de RRSS en: {', '.join(faltan_creativos)}.")
                             else:
                                 with st.spinner("Subiendo archivos a Google Drive y guardando decisiones..."):
                                     url_reb = (
-                                        subir_a_drive(nuevo_dossier_reb, f"{eq['id']}_R{st.session_state.ronda_actual}_rebranding")
-                                        if (rebranding_check and nuevo_dossier_reb is not None)
+                                        subir_a_drive(draft["nuevo_dossier_reb"], f"{eq['id']}_R{ronda_act}_rebranding")
+                                        if (draft["rebranding_check"] and draft["nuevo_dossier_reb"] is not None)
                                         else None
                                     )
                                     for p_name, f_obj in archivos_creativos_objs.items():
                                         slug_p = p_name.replace(" ", "_")
                                         decisiones_prods[p_name]["archivo_creativo"] = subir_a_drive(
                                             f_obj,
-                                            f"{eq['id']}_R{st.session_state.ronda_actual}_{slug_p}",
+                                            f"{eq['id']}_R{ronda_act}_{slug_p}",
                                         )
 
                                 eq["decision_actual"] = {
                                     "general": {
-                                        "nuevo_producto": None if nuevo_prod == "Ninguno" else nuevo_prod,
-                                        "mejorar_web": mejorar_web,
-                                        "mejorar_tienda": mejorar_tienda,
-                                        "rebranding_aplicado": rebranding_check,
-                                        "nuevo_poder_rebranding": nuevo_poder_reb,
+                                        "nuevo_producto": None if draft["nuevo_prod"] == "Ninguno" else draft["nuevo_prod"],
+                                        "mejorar_web": draft["mejorar_web"],
+                                        "mejorar_tienda": draft["mejorar_tienda"],
+                                        "rebranding_aplicado": draft["rebranding_check"],
+                                        "nuevo_poder_rebranding": draft["nuevo_poder_reb"],
                                         "nuevo_dossier": url_reb,
                                     },
                                     "productos": decisiones_prods,
                                 }
-                                eq["enviado_en_ronda"] = st.session_state.ronda_actual
+                                eq["enviado_en_ronda"] = ronda_act
                                 guardar_equipo_db(eq["id"])
                                 st.success("✅ Decisiones enviadas y archivos subidos a Google Drive.")
                                 st.rerun()
 
-# ==========================================================
+    # ==========================================================
     # PANTALLA 2: ANÁLISIS DE RESULTADOS
     # ==========================================================
-    with tab_resultados:
+    elif st.session_state[clave_vista] == "resultados":
         if finalizado and st.session_state.historial_global:
             st.subheader("🏆 Podio Final")
             mostrar_podio(pd.DataFrame(st.session_state.historial_global))
