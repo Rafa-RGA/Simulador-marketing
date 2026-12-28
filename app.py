@@ -1146,7 +1146,7 @@ with st.sidebar:
                     color_discrete_sequence=PALETA_GRAFICOS, hole=0.45,
                 )
                 st.plotly_chart(estilizar_grafico(fig_cuota_g, "📊 Cuota de mercado general (%)"), use_container_width=True)
-
+                if rol == "Profesor":
     st.divider()
     with st.expander("⚙️ Zona de administración: Configurar / Reiniciar nueva partida"):
         st.warning("Reiniciar la partida borrará todos los resultados y configuraciones actuales de Supabase.")
