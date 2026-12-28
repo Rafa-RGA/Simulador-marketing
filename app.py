@@ -1226,8 +1226,8 @@ else:
                 eq["password"] = nueva_pwd.strip()
                 eq["setup_ok"] = True
                 guardar_equipo_db(eq["id"])
-                    st.success("¡Configuración guardada y archivos subidos a Drive! Espera a que el profesor inicie la Ronda 1.")
-                    st.rerun()
+                st.success("¡Configuración guardada y archivos subidos a Drive! Espera a que el profesor inicie la Ronda 1.")
+                st.rerun()
         st.stop()
 
     if st.session_state.ronda_actual == 0:
