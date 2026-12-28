@@ -297,7 +297,7 @@ def evaluar_copy_gemini(producto: str, target: str, copy_texto: str):
 # ==========================================================
 # CONFIGURACIÓN DEL MERCADO
 # ==========================================================
-PROFE_PASS = "profe123"
+PROFE_PASS = "Maestr0.."
 MERCADO_USUARIOS = 100000
 PRESUPUESTO_INICIAL = 7500.0
 COSTE_INNOVACION_PRODUCTO = 2800.0
@@ -978,14 +978,81 @@ if st.sidebar.button("🔄 Actualizar datos", use_container_width=True):
     cargar_estado_db()
     st.rerun()
 
-rol = st.sidebar.radio("Tipo de usuario", ["Equipo (Alumno)", "Profesor"])
+# ==========================================================
+# GESTIÓN DE SESIÓN (PANTALLA DEDICADA DE LOGIN)
+# ==========================================================
+if "sesion_rol" not in st.session_state:
+    st.session_state.sesion_rol = None  # "Profesor" | "Equipo" | None
+if "sesion_equipo_id" not in st.session_state:
+    st.session_state.sesion_equipo_id = None
 
-if rol == "Profesor":
-    pass_profe = st.sidebar.text_input("Contraseña del profesor", type="password")
-    if pass_profe != PROFE_PASS:
-        st.title("Panel del Profesor")
-        st.info("Introduce la contraseña del profesor en la barra lateral (por defecto: `profe123`).")
-        st.stop()
+if st.session_state.sesion_rol is None:
+    st.write("")
+    st.write("")
+    _, col_login, _ = st.columns([1, 1.4, 1])
+    with col_login:
+        with st.container(border=True):
+            st.markdown(
+                """
+                <div style="text-align:center; margin-bottom: 1rem;">
+                    <h2 style="margin-bottom:0.2rem; color:#0F172A;">🚀 Simulador de Marketing</h2>
+                    <p style="color:#64748B; font-size:0.9rem; margin:0;">
+                        Inicia sesión con tus credenciales para acceder
+                    </p>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            modo_acceso = st.radio(
+                "Tipo de acceso",
+                ["Alumno / Equipo", "Profesor"],
+                horizontal=True,
+                label_visibility="collapsed",
+            )
+
+            with st.form("form_login", clear_on_submit=False):
+                if modo_acceso == "Alumno / Equipo":
+                    opciones_eq = list(st.session_state.equipos.keys())
+                    eq_sel = st.selectbox(
+                        "Selecciona tu equipo",
+                        opciones_eq,
+                        format_func=lambda k: f"{k} — {st.session_state.equipos[k].get('nombre_marca') or 'Sin nombre'}",
+                    )
+                    pwd_in = st.text_input("Contraseña del equipo", type="password", placeholder="Introduce tu contraseña")
+                else:
+                    pwd_in = st.text_input("Contraseña del profesor", type="password", placeholder="Introduce la clave docente")
+
+                btn_entrar = st.form_submit_button("Entrar al simulador", type="primary", use_container_width=True)
+
+            if btn_entrar:
+                if modo_acceso == "Profesor":
+                    if pwd_in == PROFE_PASS:
+                        st.session_state.sesion_rol = "Profesor"
+                        st.session_state.sesion_equipo_id = None
+                        st.rerun()
+                    else:
+                        st.error("Contraseña de profesor incorrecta.")
+                else:
+                    eq_obj = st.session_state.equipos[eq_sel]
+                    if pwd_in == eq_obj["password"]:
+                        st.session_state.sesion_rol = "Equipo"
+                        st.session_state.sesion_equipo_id = eq_sel
+                        st.rerun()
+                    else:
+                        st.error("Contraseña incorrecta para ese equipo.")
+
+    st.stop()
+
+# Sesión activa: botón de cerrar sesión limpio en la barra lateral
+rol = st.session_state.sesion_rol
+with st.sidebar:
+    st.markdown(f"**Sesión:** {rol}" + (f" ({st.session_state.sesion_equipo_id})" if rol == "Equipo" else ""))
+    if st.button("🚪 Cerrar sesión", use_container_width=True):
+        st.session_state.sesion_rol = None
+        st.session_state.sesion_equipo_id = None
+        st.rerun()
+    st.divider()
 
     st.title("👨‍🏫 Panel del Profesor")
     cfg = st.session_state.config
@@ -1092,19 +1159,8 @@ if rol == "Profesor":
             st.success("Partida reiniciada.")
             st.rerun()
 else:
-    opciones_eq = list(st.session_state.equipos.keys())
-    id_eq = st.sidebar.selectbox(
-        "Selecciona tu equipo",
-        opciones_eq,
-        format_func=lambda k: nombre_visible_equipo(st.session_state.equipos[k]),
-    )
-    pass_eq = st.sidebar.text_input("Contraseña del equipo", type="password", help="Demo: equipo1 = 1111, equipo2 = 2222...")
+    id_eq = st.session_state.sesion_equipo_id
     eq = st.session_state.equipos[id_eq]
-
-    if pass_eq != eq["password"]:
-        st.title("📈 Simulador de Estrategia de Marketing")
-        st.info("Selecciona tu equipo en la barra lateral e introduce tu contraseña para acceder.")
-        st.stop()
 
     cfg = st.session_state.config
     finalizado = st.session_state.ronda_actual > cfg["total_rondas"]
@@ -1131,7 +1187,14 @@ else:
             dossier = st.file_uploader("Dossier de branding (PDF) — ajusta tu reputación inicial", type=["pdf"])
             logo = st.file_uploader("Logo de la marca (JPG/PNG)", type=["jpg", "jpeg", "png"])
             img_prod = st.file_uploader("Imagen de muestra del producto", type=["jpg", "jpeg", "png"])
-
+st.divider()
+            st.markdown("#### 🔒 Seguridad: cambia tu contraseña inicial")
+            st.caption("Por seguridad, debes asignar una contraseña nueva distinta a la que te dio el profesor.")
+            c_pw1, c_pw2 = st.columns(2)
+            with c_pw1:
+                nueva_pwd = st.text_input("Nueva contraseña (mín. 4 caracteres)", type="password", key=f"npwd1_{id_eq}")
+            with c_pw2:
+                nueva_pwd_conf = st.text_input("Repite la nueva contraseña", type="password", key=f"npwd2_{id_eq}")
             if st.form_submit_button("💾 Guardar configuración inicial", type="primary"):
                 if not marca.strip():
                     st.warning("Introduce el nombre de tu marca / equipo.")
@@ -1150,6 +1213,17 @@ else:
                     eq["archivos"]["imagen_prod"] = url_img_prod
                     eq["reputacion"] = 55.0 if dossier is not None else 45.0
                     eq["dossier_score"] = 1.05 if dossier is not None else 0.95
+                    if len(nueva_pwd.strip()) < 4:
+                    st.error("La nueva contraseña debe tener al menos 4 caracteres.")
+                    st.stop()
+                if nueva_pwd == eq["password"]:
+                    st.error("La nueva contraseña debe ser diferente a la contraseña inicial.")
+                    st.stop()
+                if nueva_pwd != nueva_pwd_conf:
+                    st.error("Las dos contraseñas no coinciden.")
+                    st.stop()
+
+                eq["password"] = nueva_pwd.strip()
                     eq["setup_ok"] = True
                     guardar_equipo_db(eq["id"])
                     st.success("¡Configuración guardada y archivos subidos a Drive! Espera a que el profesor inicie la Ronda 1.")
