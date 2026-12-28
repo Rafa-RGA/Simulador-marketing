@@ -1056,8 +1056,8 @@ with st.sidebar:
 
 if rol == "Profesor":
     st.title("👨‍🏫 Panel del Profesor")
-    with st.expander("⚙️ Zona de administración: Configurar / Reiniciar nueva partida"):
     cfg = st.session_state.config
+    with st.expander("⚙️ Zona de administración: Configurar / Reiniciar nueva partida"):
         st.warning("Reiniciar la partida borrará todos los resultados y configuraciones actuales de Supabase.")
         c_cfg1, c_cfg2 = st.columns(2)
         n_eq = c_cfg1.number_input("Número de equipos", 2, 20, cfg["num_equipos"])
