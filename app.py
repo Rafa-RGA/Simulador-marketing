@@ -28,18 +28,25 @@ PALETA_GRAFICOS = [
 
 def estilizar_grafico(fig, titulo: str = None, es_linea: bool = False):
     fig.update_layout(
-        title=dict(text=titulo, font=dict(size=15, color="#0F172A", family="Inter, sans-serif")) if titulo else None,
+        title=dict(
+            text=titulo,
+            font=dict(size=15, color="#0F172A", family="Inter, sans-serif"),
+            x=0,
+            xanchor="left",
+            y=0.96,
+            yanchor="top",
+        ) if titulo else None,
         font=dict(family="Inter, sans-serif", color="#334155", size=12),
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
-        margin=dict(l=10, r=10, t=45 if titulo else 20, b=10),
+        margin=dict(l=10, r=10, t=55 if titulo else 20, b=70),
         hovermode="x unified" if es_linea else "closest",
         legend=dict(
             orientation="h",
-            yanchor="bottom",
-            y=1.02,
-            xanchor="right",
-            x=1,
+            yanchor="top",
+            y=-0.22,
+            xanchor="center",
+            x=0.5,
             title=None,
             font=dict(size=11),
         ),
