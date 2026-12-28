@@ -1056,6 +1056,17 @@ with st.sidebar:
 
 if rol == "Profesor":
     st.title("👨‍🏫 Panel del Profesor")
+    with st.expander("⚙️ Zona de administración: Configurar / Reiniciar nueva partida"):
+        st.warning("Reiniciar la partida borrará todos los resultados y configuraciones actuales de Supabase.")
+        c_cfg1, c_cfg2 = st.columns(2)
+        n_eq = c_cfg1.number_input("Número de equipos", 2, 20, cfg["num_equipos"])
+        n_ron = c_cfg2.number_input("Número de rondas", 5, 10, cfg["total_rondas"])
+        if st.button("🗑️ Reiniciar partida completa"):
+            init_state(int(n_eq), int(n_ron))
+            guardar_estado_db()
+            st.success("Partida reiniciada.")
+            st.rerun()
+    st.divider()
     cfg = st.session_state.config
     total_rondas = cfg["total_rondas"]
     finalizado = st.session_state.ronda_actual > total_rondas
@@ -1147,18 +1158,6 @@ if rol == "Profesor":
                     color_discrete_sequence=PALETA_GRAFICOS, hole=0.45,
                 )
                 st.plotly_chart(estilizar_grafico(fig_cuota_g, "📊 Cuota de mercado general (%)"), use_container_width=True)
-if rol == "Profesor":
-    st.divider()
-    with st.expander("⚙️ Zona de administración: Configurar / Reiniciar nueva partida"):
-        st.warning("Reiniciar la partida borrará todos los resultados y configuraciones actuales de Supabase.")
-        c_cfg1, c_cfg2 = st.columns(2)
-        n_eq = c_cfg1.number_input("Número de equipos", 2, 20, cfg["num_equipos"])
-        n_ron = c_cfg2.number_input("Número de rondas", 5, 10, cfg["total_rondas"])
-        if st.button("🗑️ Reiniciar partida completa"):
-            init_state(int(n_eq), int(n_ron))
-            guardar_estado_db()
-            st.success("Partida reiniciada.")
-            st.rerun()
 else:
     id_eq = st.session_state.sesion_equipo_id
     eq = st.session_state.equipos[id_eq]
