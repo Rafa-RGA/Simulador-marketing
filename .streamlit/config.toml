@@ -1,0 +1,6 @@
+[theme]
+primaryColor = "#4F46E5"          # Índigo moderno para botones y acentos
+backgroundColor = "#F8FAFC"       # Fondo general gris muy suave
+secondaryBackgroundColor = "#FFFFFF"  # Fondo de barras laterales y contenedores
+textColor = "#0F172A"             # Texto principal oscuro (mejor contraste que negro puro)
+font = "sans serif"
