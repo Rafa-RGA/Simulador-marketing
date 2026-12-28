@@ -1213,7 +1213,7 @@ else:
                     eq["archivos"]["imagen_prod"] = url_img_prod
                     eq["reputacion"] = 55.0 if dossier is not None else 45.0
                     eq["dossier_score"] = 1.05 if dossier is not None else 0.95
-                    if len(nueva_pwd.strip()) < 4:
+                if len(nueva_pwd.strip()) < 4:
                     st.error("La nueva contraseña debe tener al menos 4 caracteres.")
                     st.stop()
                 if nueva_pwd == eq["password"]:
